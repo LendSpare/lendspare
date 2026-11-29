@@ -14,7 +14,7 @@
 //   - pipeline: a provider's container, sandboxed: no host mounts but a per-job directory,
 //     egress only through an allow-list proxy, API keys from a local env file that is
 //     never sent anywhere
-//   - grader, features, tts: further container kinds
+//   - grader, features, tts, asr: further container kinds (asr - transcription - gets the GPU when there is one)
 //
 // The owner's own use of the GPU always wins: while a foreign process uses the card LendSpare claims
 // no GPU work and stops the ComfyUI container.

@@ -28,7 +28,7 @@ var pageDaemon atomic.Pointer[daemon]
 const (
 	textReady        = "LendSpare is ready"
 	textReadyHint    = "Connect from the website where you use LendSpare."
-	daemonVersion    = "0.0.3"
+	daemonVersion    = "0.0.4"
 	envDeprecatedFmt = "%s is no longer used: LendSpare has no default server and takes no token from the environment. Connect from the website where you use LendSpare, or run `lendspare connect`."
 )
 
@@ -133,7 +133,7 @@ func Main() {
 	flag.BoolVar(&cfg.gpuGate, "gpu-gate", true, "step aside while another process uses the GPU")
 	flag.StringVar(&cfg.llmURL, "llm-url", "", "local OpenAI-compatible server (default: detect Ollama, then LM Studio; 'off' to disable)")
 	flag.BoolVar(&cfg.llmUsesGPU, "llm-gpu", true, "the local model server uses the GPU (so chat jobs follow GPU gating)")
-	flag.StringVar(&cfg.kinds, "kinds", "", "only offer these kinds (comma-separated: comfy,llm,pipeline,grader,features,tts)")
+	flag.StringVar(&cfg.kinds, "kinds", "", "only offer these kinds (comma-separated: comfy,llm,pipeline,grader,features,tts,asr)")
 	flag.StringVar(&cfg.pipelineEnv, "pipeline-env", "", "env file with your API keys for pipelines; stays on this machine")
 	flag.StringVar(&cfg.pipelineTrust, "pipeline-trust", "", "comma-separated image digests (sha256:...) that may receive --pipeline-env")
 	flag.StringVar(&cfg.comfyNetwork, "comfy-network", "isolated", "isolated: the curated ComfyUI reaches neither the internet nor your LAN; bridge: the container engine's default network")
@@ -453,6 +453,10 @@ func (d *daemon) availableKinds(busy bool, free int) []string {
 	}
 	if engine.Available(d.cfg.docker) {
 		kinds = append(kinds, "pipeline", "grader", "features", "tts")
+		// Transcription uses the GPU when there is one: not while its owner is using it.
+		if !busy {
+			kinds = append(kinds, "asr")
+		}
 	}
 	return filterKinds(kinds, d.cfg.kinds)
 }
@@ -486,7 +490,7 @@ func (d *daemon) process(j *job) {
 	switch j.Kind {
 	case "llm":
 		err = d.runLLMJob(j)
-	case "pipeline", "grader", "features", "tts":
+	case "pipeline", "grader", "features", "tts", "asr":
 		err = d.runContainerJob(j)
 	default:
 		err = d.runComfyJob(j)
@@ -509,7 +513,7 @@ func (d *daemon) possibleKinds() []string {
 	}
 	if engine.Available(d.cfg.docker) {
 		// The server leases grader and features jobs only to rigs the platform trusts.
-		kinds = append(kinds, "pipeline", "grader", "features", "tts")
+		kinds = append(kinds, "pipeline", "grader", "features", "tts", "asr")
 	}
 	return kinds
 }

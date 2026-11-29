@@ -182,6 +182,21 @@ func TestFeaturesKindIsOfferedWithDocker(t *testing.T) {
 	}
 }
 
+// Transcription (docs/features/08, 09) is a container kind too: limits from the payload, offered
+// only while the owner is not using the GPU, and the only container kind handed the GPU.
+func TestTranscriptionIsAContainerKind(t *testing.T) {
+	l := containerLimits(&job{Kind: "asr"}, map[string]any{"limits": map[string]any{"timeSec": float64(900), "memoryMb": float64(8192), "cpus": float64(4)}}, 7200)
+	if l.timeSec != 960 || l.memoryMB != 8192 || l.cpus != 4 {
+		t.Fatalf("limits: %+v", l)
+	}
+	if got := filterKinds([]string{"pipeline", "tts", "asr"}, "asr"); len(got) != 1 || got[0] != "asr" {
+		t.Fatalf("filterKinds: %v", got)
+	}
+	if !containerWantsGPU("asr", "NVIDIA GeForce RTX 3060") || containerWantsGPU("asr", "") || containerWantsGPU("tts", "NVIDIA GeForce RTX 3060") {
+		t.Fatal("only an asr job on a machine with an NVIDIA GPU gets the GPU")
+	}
+}
+
 // The speech workflow (docs/features/17) is a container kind: limits from the payload, any
 // machine with docker offers it, and its audio comes back as a typed output.
 func TestSpeechIsAContainerKind(t *testing.T) {
