@@ -111,6 +111,9 @@ func (d *daemon) runContainerJob(j *job) error {
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}
+	if containerWantsGPU(j.Kind, engine.GPUName()) {
+		args = append(args, engine.GPUArgs(d.cfg.docker)...)
+	}
 	// The seller's API keys: handed to docker as a file path, never read, logged or sent.
 	// Only to an image the owner trusts by digest: a compromised server could otherwise route a
 	// job with its own image here and read the keys back out of the result.
@@ -183,6 +186,12 @@ func (d *daemon) runContainerJob(j *job) error {
 	return d.api.submit(map[string]any{"job": j.GUID, "outputs": outputs, "json": result, "metrics": metrics})
 }
 
+// containerWantsGPU: only transcription (the curated Whisper image) is handed the NVIDIA GPU, and
+// only on a machine that has one; every other container kind runs on the CPU.
+func containerWantsGPU(kind, gpuName string) bool {
+	return kind == "asr" && gpuName != ""
+}
+
 type limits struct {
 	timeSec  int
 	memoryMB int
@@ -196,7 +205,7 @@ func containerLimits(j *job, payload map[string]any, maxSec int) limits {
 	if j.Kind == "pipeline" && j.TimeCapSec > 0 && j.TimeCapSec < l.timeSec {
 		l.timeSec = j.TimeCapSec
 	}
-	if j.Kind == "grader" || j.Kind == "features" || j.Kind == "tts" {
+	if j.Kind == "grader" || j.Kind == "features" || j.Kind == "tts" || j.Kind == "asr" {
 		if lim, ok := payload["limits"].(map[string]any); ok {
 			if v, ok := lim["timeSec"].(float64); ok && v > 0 {
 				// The command's own limit plus room to unpack and report.
