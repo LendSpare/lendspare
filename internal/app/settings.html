@@ -41,6 +41,13 @@ tr.fail td { color: var(--bad); }
 #flash { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
   padding: 8px 14px; border-radius: 8px; display: none; max-width: 90vw; }
 .wrap { overflow-wrap: anywhere; }
+.step { margin: 10px 0 0; } .step .where { font-size: 13px; color: var(--muted); }
+pre.cmd { position: relative; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 64px 8px 10px;
+  margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+pre.cmd button { position: absolute; top: 5px; right: 5px; padding: 2px 8px; font-size: 12px; }
+.checks { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; align-items: baseline; margin-top: 8px; }
+.meter { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 6px; font-size: 14px; }
+details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; } details.fix summary { cursor: pointer; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -54,6 +61,23 @@ tr.fail td { color: var(--bad); }
       <label class="check" style="justify-content: flex-end; margin-top: 4px;" id="autostart-row"><input type="checkbox" id="autostart"> Start when I log in</label>
       <a href="#" class="small" id="autostart-managed" hidden>Start when I log in: Windows Settings</a></div>
   </div>
+
+  <section id="firewall-box" hidden style="border-color: var(--bad);">
+    <h2>A firewall is blocking LendSpare</h2>
+    <p>This computer refuses LendSpare's connections to <b id="fw-hosts"></b>. LendSpare tried again for half a minute
+      (after 1, 2, 4, 8 and 16 seconds) and keeps trying: it works again by itself as soon as you allow it.</p>
+    <div id="fw-fix"></div>
+  </section>
+
+  <section id="tray-box" hidden style="border-color: var(--warn);">
+    <h2>Keep LendSpare's icon on the taskbar</h2>
+    <p>Windows hides LendSpare's icon among the hidden icons (the ^ arrow by the clock). Its colour is how you see at a glance
+      what LendSpare does - green working, yellow stepped aside or paused, red stopped - and where you pause it, so keep it visible:</p>
+    <p class="small"><b>Windows 11:</b> Settings, Personalization, Taskbar, <b>Other system tray icons</b>: switch LendSpare on.<br>
+      <b>Windows 10:</b> Settings, Personalization, Taskbar, <b>Select which icons appear on the taskbar</b>: switch LendSpare on.<br>
+      Or drag the icon from the ^ panel onto the taskbar.</p>
+    <div class="row"><button id="tray-open" class="primary">Open taskbar settings</button><button id="tray-done" hidden>It is visible</button></div>
+  </section>
 
   <section id="first-run" hidden>
     <h2>LendSpare is ready</h2>
@@ -80,6 +104,31 @@ tr.fail td { color: var(--bad); }
       <p class="muted small">Enter the code shown on the website, or leave it empty to connect from here. Check the details on the next screen before you allow anything.</p>
     </div>
     <label class="check" style="margin-top: 10px;"><input type="checkbox" id="deeplink"> Let websites open LendSpare (lendspare:// links). A link only opens the confirmation; it never changes anything by itself.</label>
+  </section>
+
+  <section id="compute" hidden>
+    <h2>Computing on this computer</h2>
+    <div class="row between">
+      <div><span id="c-state" class="chip">...</span> <span class="small muted" id="c-why"></span></div>
+      <button id="c-pause" class="primary">Pause computing</button>
+    </div>
+    <p class="muted small">Paused, this computer takes no work, and a job that is running is handed back at once: nobody is charged for it and it goes to another computer. LendSpare also steps aside by itself while you use the graphics card, and while the card is too hot.</p>
+    <div id="c-gpu"></div>
+    <div class="row" style="margin-top: 10px; align-items: flex-end;">
+      <label class="field">Stop taking GPU work at (°C)<input type="number" id="c-temp" min="50" max="95" style="width: 110px;"></label>
+      <label class="field">Between jobs, other programs' load that means you are using the card (%)<input type="number" id="c-load" min="5" max="95" style="width: 110px;"></label>
+      <button id="c-limits-save" class="primary" hidden>Save</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="row between"><h2 style="margin: 0;">Setup for computing</h2><span class="row"><button id="setup-check">Check again</button><button id="setup-restart" hidden>Restart LendSpare</button></span></div>
+    <p class="muted small">What this computer needs to take jobs: a container engine (Docker or Podman), and for jobs that use the graphics card, an NVIDIA card that containers can reach. Each missing piece shows what to run and where. <b>Shared folders need none of this.</b></p>
+    <p class="muted small">LendSpare itself needs no administrator rights: it is installed for you alone and runs as you, and so do
+      Podman's containers. Only some of the installs below need them - those steps are marked
+      <span class="chip warn">administrator</span>. Without such rights, ask whoever manages this computer to run just those steps.</p>
+    <div class="checks" id="setup-checks"><span class="muted small">Checking...</span></div>
+    <div id="setup-fix"></div>
   </section>
 
   <section id="questions-box" hidden>
@@ -307,7 +356,7 @@ tr.fail td { color: var(--bad); }
   function render() {
     $('status').textContent = (state.status || 'Running') + ' - version ' + state.version;
     $('mycode').textContent = state.fingerprint || '';
-    renderPending(); renderConnections(); renderQuestions(); renderShares(); renderSites(); renderActivity();
+    renderPending(); renderConnections(); renderQuestions(); renderShares(); renderSites(); renderActivity(); renderCompute(); renderFirewall(); renderTray();
     if (!render.once) {
       render.once = true;
       $('direct-on').checked = !!state.direct.enabled; $('direct-port').value = state.direct.port || 47321;
@@ -419,8 +468,163 @@ tr.fail td { color: var(--bad); }
   $('autostart').onchange = function () { api('POST', '/api/autostart', {enabled: $('autostart').checked}).then(function () { flash('Saved.'); }).catch(function (e) { flash(e.message, true); }); };
   $('trust-save').onclick = function () { api('POST', '/api/pipeline-trust', {digests: $('trust').value}).then(function () { saved.trust = $('trust').value; dirtyForms(); flash('Saved.'); }).catch(function (e) { flash(e.message, true); }); };
 
+  // --- Computing: live state, pause, limits; setup with the commands to run -----------------
+  var limitsSaved = '';
+  // Windows 11 says whether the icon is shown; Windows 10 does not, so ask until the person says it is.
+  function renderTray() {
+    var trayOk = false; try { trayOk = localStorage.getItem('lendspareTrayOk') === '1'; } catch (e) {}
+    var show = state.trayIcon ? !state.trayIcon.visible : state.os === 'windows' && !trayOk;
+    $('tray-box').hidden = !show; $('tray-done').hidden = !!state.trayIcon;
+  }
+  $('tray-done').onclick = function () { try { localStorage.setItem('lendspareTrayOk', '1'); } catch (e) {} renderTray(); };
+  $('tray-open').onclick = function () { api('POST', '/api/open-taskbar', {}).catch(function (e) { flash(e.message, true); }); };
+  function renderFirewall() {
+    var fw = state.firewall || [];
+    $('firewall-box').hidden = !fw.length;
+    if (!fw.length) return;
+    var hosts = fw.map(function (f) { return f.host; }), exe = state.exe || 'lendspare';
+    $('fw-hosts').textContent = hosts.join(', ');
+    var key = state.os + '|' + exe;
+    if ($('fw-fix').getAttribute('data-key') === key) return;
+    $('fw-fix').setAttribute('data-key', key);
+    var h = '';
+    if (state.os === 'windows') {
+      h += step('Your antivirus or firewall (ESET, Kaspersky, Norton, Bitdefender, ...) may have asked about LendSpare, or blocks it silently: open it and allow this program to connect to the internet:', exe);
+      h += step('If it is the Windows firewall (rules set by you or your organisation): in <b>PowerShell as administrator</b>:', 'New-NetFirewallRule -DisplayName "LendSpare" -Direction Outbound -Program "' + exe + '" -Action Allow');
+    } else if (state.os === 'darwin') {
+      h += step('The macOS firewall only blocks incoming connections; an app such as Little Snitch or LuLu blocks outgoing ones. Allow LendSpare there:', exe);
+    } else {
+      h += step('A firewall rule (ufw, firewalld, nftables) or a security tool refuses this program\'s outgoing connections. Allow HTTPS out, for example with ufw:', 'sudo ufw allow out 443/tcp');
+    }
+    $('fw-fix').innerHTML = h;
+  }
+  function renderCompute() {
+    var c = state.compute;
+    $('compute').hidden = !c;
+    if (!c) return;
+    var chip = c.paused ? ['warn', 'Paused'] : c.ownerBusy ? ['warn', 'You are using the graphics card'] : c.hot ? ['bad', 'Card too hot'] : ['ok', 'On'];
+    $('c-state').className = 'chip ' + chip[0]; $('c-state').textContent = chip[1];
+    $('c-why').textContent = c.lastYield ? 'Last handed back: ' + c.lastYield : '';
+    $('c-pause').textContent = c.paused ? 'Resume computing' : 'Pause computing';
+    $('c-pause').className = c.paused ? 'primary' : '';
+    var g = c.gpu;
+    $('c-gpu').innerHTML = !c.hasGPU ? '<p class="small muted">No NVIDIA graphics card seen: jobs that need one are not taken, the rest run on the processor.</p>'
+      : '<div class="meter"><span>Load <b>' + (g.utilPct >= 0 ? g.utilPct + ' %' : 'n/a') + '</b></span>'
+        + '<span>Memory <b>' + (g.memUsedMB >= 0 ? (g.memUsedMB / 1024).toFixed(1) + ' / ' + (g.memTotalMB / 1024).toFixed(1) + ' GB' : 'n/a') + '</b></span>'
+        + '<span>Temperature <b>' + (g.tempC >= 0 ? g.tempC + ' °C' : 'n/a') + '</b></span>'
+        + '<span>' + (c.throttling ? '<span class="chip bad">Slowing itself down (heat or power)</span>' : g.reasonsKnown ? '<span class="chip ok">Not throttled</span>' : '<span class="chip">Throttling not reported</span>') + '</span></div>';
+    if (!limitsSaved) { $('c-temp').value = c.maxTempC; $('c-load').value = c.busyLoadPct; limitsSaved = limitsValues(); }
+  }
+  function limitsValues() { return $('c-temp').value + '|' + $('c-load').value; }
+  ['c-temp', 'c-load'].forEach(function (id) { $(id).addEventListener('input', function () { $('c-limits-save').hidden = limitsValues() === limitsSaved; }); });
+  $('c-limits-save').onclick = function () {
+    api('POST', '/api/compute/limits', {maxTempC: +$('c-temp').value, busyLoadPct: +$('c-load').value})
+      .then(function () { limitsSaved = limitsValues(); $('c-limits-save').hidden = true; flash('Saved.'); }).catch(function (e) { flash(e.message, true); });
+  };
+  $('c-pause').onclick = function () {
+    var to = !(state.compute && state.compute.paused);
+    api('POST', '/api/compute/pause', {paused: to}).then(function () { flash(to ? 'Paused. A running job is handed back.' : 'Computing resumed.'); load(); }).catch(function (e) { flash(e.message, true); });
+  };
+
+  function cmd(text) { return '<pre class="cmd">' + esc(text) + '<button data-copy>Copy</button></pre>'; }
+  function step(where, text, note) { return '<div class="step"><div class="where">' + where + '</div>' + (text ? cmd(text) : '') + (note ? '<div class="small muted">' + note + '</div>' : '') + '</div>'; }
+  var ADMIN = '<span class="chip warn">administrator</span> ';
+  function link(href, text) { return '<a href="' + href + '" target="_blank" rel="noopener">' + text + '</a>'; }
+  var NV_APT = 'curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | sudo gpg --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg\n'
+    + "curl -s -L https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list\n"
+    + 'sudo apt-get update\nsudo apt-get install -y nvidia-container-toolkit';
+  var NV_DNF = 'curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo\nsudo dnf install -y nvidia-container-toolkit';
+  var NV_GUIDE = 'NVIDIA\'s guide: ' + link('https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html', 'Installing the NVIDIA Container Toolkit');
+
+  // The steps for each gap, for this system (s is engine.Setup from GET /api/setup).
+  function fixEngine(s) {
+    var h = '';
+    if (s.os === 'windows') {
+      if (s.docker.installed && !s.docker.answers) return step('Docker Desktop is installed but not running: start <b>Docker Desktop</b> from the Start menu, wait until it says it is running, then press Check again.');
+      if (s.podman.installed && !s.podman.answers) return step('Podman is installed but its Linux machine is not running. In <b>PowerShell</b>:', 'podman machine init\npodman machine start', '"init" is needed once; if it says the machine already exists, run only "podman machine start".');
+      h += '<p class="small">Install one of the two. <b>Podman</b> is free for everyone; Docker Desktop is free for personal use and small companies, larger ones need a paid plan.</p><b>Podman (recommended)</b>';
+      h += step(ADMIN + '1. Open <b>PowerShell as administrator</b> (Start, type PowerShell, right-click, Run as administrator), turn on WSL 2, then restart Windows:', 'wsl --install --no-distribution', 'Skip this if WSL 2 is already on: "wsl --status" shows "Default Version: 2".');
+      h += step('2. In a normal <b>PowerShell</b> window, install Podman (its installer may ask for administrator approval):', 'winget install -e --id RedHat.Podman');
+      h += step('3. Close PowerShell, open it again, and create Podman\'s Linux machine - this runs as you, no administrator:', 'podman machine init\npodman machine start');
+      h += step('4. Restart LendSpare (the button above), then press Check again.');
+      h += '<b style="display: block; margin-top: 12px;">Or Docker Desktop</b>' + step(ADMIN + 'In <b>PowerShell</b>; then start Docker Desktop once from the Start menu and accept its terms:', 'winget install -e --id Docker.DockerDesktop');
+      return h;
+    }
+    if (s.os === 'darwin') {
+      if (s.podman.installed && !s.podman.answers) return step('Podman\'s Linux machine is not running. In <b>Terminal</b>:', 'podman machine init\npodman machine start', '"init" is needed once.');
+      if (s.docker.installed && !s.docker.answers) return step('Docker Desktop is installed but not running: open it from Applications, then press Check again.');
+      return step('In <b>Terminal</b>, with ' + link('https://brew.sh', 'Homebrew') + ':', 'brew install podman\npodman machine init\npodman machine start', 'Or Docker Desktop: "brew install --cask docker", then open it once. Then restart LendSpare.');
+    }
+    if (s.docker.installed && !s.docker.answers) return step('Docker is installed but does not answer. In a <b>terminal</b>, start it and let your user use it, then log out and back in:', 'sudo systemctl enable --now docker\nsudo usermod -aG docker $USER');
+    var pm = {debian: 'sudo apt-get update\nsudo apt-get install -y podman', fedora: 'sudo dnf install -y podman', arch: 'sudo pacman -S --needed podman'}[s.distro];
+    h += step((pm ? ADMIN : '') + 'In a <b>terminal</b>, install Podman; after that it runs rootless, as you:', pm || '', pm ? '' : 'With your distribution\'s package manager: ' + link('https://podman.io/docs/installation', 'podman.io/docs/installation') + '.');
+    h += step(ADMIN + 'Or Docker, with its install script; then log out and back in:', 'curl -fsSL https://get.docker.com | sudo sh\nsudo usermod -aG docker $USER');
+    return h + step('Then restart LendSpare (the button above).');
+  }
+  function fixDriver(s) {
+    if (s.os === 'darwin') return '<p class="small muted">Containers on a Mac cannot use its graphics: jobs that need a GPU are not taken here.</p>';
+    if (s.os === 'windows') return step('If this computer has an NVIDIA card, install its latest driver from ' + link('https://www.nvidia.com/Download/index.aspx', 'nvidia.com/drivers') + ' (or the NVIDIA app), restart, then press Check again. The Windows driver also serves WSL: install no driver inside Linux.');
+    if (s.distro === 'debian') return step('If this computer has an NVIDIA card: in a <b>terminal</b> (Ubuntu), install the recommended driver, then restart:', 'sudo ubuntu-drivers install');
+    return step('If this computer has an NVIDIA card, install your distribution\'s NVIDIA driver (Fedora: akmod-nvidia from RPM Fusion), restart, then press Check again.');
+  }
+  function fixGPU(s) {
+    var h = '';
+    if (s.os === 'windows' && s.engine === 'podman') {
+      h += step('1. In <b>PowerShell</b>, open a shell inside Podman\'s machine:', 'podman machine ssh');
+      h += step('2. Inside it, install NVIDIA\'s container toolkit and describe the card for Podman, then leave (sudo inside Podman\'s own machine needs no Windows administrator rights):', NV_DNF + '\nsudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml\nexit',
+        'From Podman Desktop\'s guide: ' + link('https://podman-desktop.io/docs/podman/gpu', 'GPU container access') + '. If the test still fails, restart the machine: "podman machine stop", then "podman machine start".');
+      return h;
+    }
+    if (s.os === 'windows') return step('Docker Desktop hands NVIDIA cards to containers through WSL 2 with the Windows driver alone: in Docker Desktop, Settings, General, keep "Use the WSL 2 based engine" on, update the NVIDIA driver, and restart Docker Desktop.');
+    if (s.os !== 'linux') return '';
+    var nv = {debian: NV_APT, fedora: NV_DNF, arch: 'sudo pacman -S --needed nvidia-container-toolkit'}[s.distro];
+    h += step(ADMIN + '1. In a <b>terminal</b>, install NVIDIA\'s container toolkit:', nv || '', nv ? NV_GUIDE : 'This page does not know your distribution: ' + NV_GUIDE + '.');
+    h += s.engine === 'podman' ? step(ADMIN + '2. Describe the card for Podman (once; rootless containers read it):', 'sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml')
+      : step(ADMIN + '2. Let Docker hand the card to containers:', 'sudo nvidia-ctk runtime configure --runtime=docker\nsudo systemctl restart docker');
+    return h;
+  }
+  var gpuTest = null;
+  function renderSetup(r) {
+    var s = r.setup;
+    function chk(ok, label, text) { return '<span class="chip ' + (ok === true ? 'ok' : ok === false ? 'bad' : 'warn') + '">' + label + '</span><span class="small">' + text + '</span>'; }
+    var eng = s.engine ? (s.engine === 'docker' ? 'Docker' : 'Podman') + ' answers' : s.docker.installed || s.podman.installed ? 'Installed, but not running' : 'Neither Docker nor Podman is installed';
+    var rows = chk(!!s.engine, 'Containers', eng);
+    rows += chk(s.gpu ? true : null, 'NVIDIA card', s.gpu ? esc(s.gpu) + (s.driver ? ', driver ' + esc(s.driver) : '')
+      : s.os === 'darwin' ? 'None on a Mac: processor jobs and folders only' : 'None found: processor jobs and folders work without one');
+    if (s.gpu && s.engine) {
+      var t = gpuTest ? (gpuTest.ok ? [true, 'Tested: a container sees the card'] : [false, 'Tested: a container does not see the card'])
+        : s.gpuInContainers === 'ok' ? [null, 'Looks set up - test it to be sure'] : [false, 'Not set up yet'];
+      rows += chk(t[0], 'Card in containers', t[1] + ' <button data-gputest>' + (gpuTest ? 'Test again' : 'Test') + '</button>');
+    }
+    $('setup-checks').innerHTML = rows;
+    var fix = '';
+    if (!s.engine) fix += '<details class="fix" open><summary>Install a container engine</summary>' + fixEngine(s) + '</details>';
+    if (!s.gpu) fix += '<details class="fix"><summary>Have an NVIDIA card it did not find?</summary>' + fixDriver(s) + '</details>';
+    if (s.gpu && s.engine && (gpuTest ? !gpuTest.ok : s.gpuInContainers !== 'ok')) fix += '<details class="fix" open><summary>Hand the card to containers</summary>' + fixGPU(s) + '</details>';
+    if (gpuTest && !gpuTest.ok) fix += '<details class="fix"><summary>What the test ran and printed</summary>' + cmd(gpuTest.command + '\n\n' + (gpuTest.output || '(nothing)')) + '</details>';
+    $('setup-fix').innerHTML = fix;
+    // The running program picked its engine when it started: one set up since needs a restart.
+    $('setup-restart').hidden = !(!s.engine || (r.inUse && r.inUse !== s.engine && r.inUse.indexOf(s.engine) < 0));
+  }
+  function checkSetup() {
+    $('setup-checks').innerHTML = '<span class="muted small">Checking...</span>';
+    return api('GET', '/api/setup').then(renderSetup).catch(function (e) { $('setup-checks').innerHTML = '<span class="small" style="color: var(--bad);">' + esc(e.message) + '</span>'; });
+  }
+  $('setup-check').onclick = function () { gpuTest = null; checkSetup(); };
+  $('setup-restart').onclick = function () { api('POST', '/api/restart', {}).then(function () { flash('Restarting - open the settings again from the menu in a moment.'); }); };
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    if (b.hasAttribute('data-copy')) {
+      var text = b.parentNode.firstChild.textContent;
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { flash('Copied.'); }, function () { flash('Select the text and copy it.', true); });
+    } else if (b.hasAttribute('data-gputest')) {
+      b.disabled = true; b.textContent = 'Testing... (the first time downloads a small image)';
+      api('POST', '/api/setup/test-gpu', {}).then(function (r) { gpuTest = r; return checkSetup(); }).catch(function (e) { flash(e.message, true); b.disabled = false; });
+    }
+  });
+
   if (!token) { $('status').textContent = 'Open this page from the program (tray menu: Shared folders, or lendspare --settings).'; return; }
-  load(); setInterval(load, 3000);
+  load(); setInterval(load, 3000); checkSetup();
 })();
 </script>
 </body>

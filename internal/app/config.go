@@ -58,10 +58,17 @@ type connection struct {
 func (c connection) has(scope string) bool { return contains(c.Scopes, scope) }
 
 type appConfig struct {
-	SchemaVersion int          `json:"schemaVersion"`
-	Device        deviceInfo   `json:"device"`
-	Connections   []connection `json:"connections"`
-	NoDeepLink    bool         `json:"noDeepLink,omitempty"` // the person turned the lendspare:// handler off
+	SchemaVersion int           `json:"schemaVersion"`
+	Device        deviceInfo    `json:"device"`
+	Connections   []connection  `json:"connections"`
+	NoDeepLink    bool          `json:"noDeepLink,omitempty"` // the person turned the lendspare:// handler off
+	Compute       computeLimits `json:"compute,omitempty"`
+}
+
+// computeLimits are the owner's limits from the settings page; zero is the default (gpuGuard).
+type computeLimits struct {
+	MaxTempC    int `json:"maxTempC,omitempty"`    // stop taking GPU work at this temperature
+	BusyLoadPct int `json:"busyLoadPct,omitempty"` // between jobs, other programs' load above this is the owner's
 }
 
 // configDir is where the config, the settings, the log and the installed copy live.
@@ -118,6 +125,12 @@ func ensureDevice(cfg *appConfig, store secrets.Store) (bool, error) {
 		if _, err := store.Get(secretDeviceKey); err == nil {
 			return false, nil
 		}
+	}
+	// The system keychain is shared by every config directory on this account: a key already
+	// there is adopted, never overwritten - another config (the installed app) may depend on it.
+	if priv, err := loadDeviceKey(store); err == nil {
+		cfg.Device = deviceInfo{ID: newUUIDv4(), PublicKey: base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))}
+		return true, nil
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

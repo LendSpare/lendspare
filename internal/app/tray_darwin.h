@@ -5,7 +5,7 @@
 #import <Cocoa/Cocoa.h>
 
 void lendspare_tray_init(void);
-void lendspare_tray_set_icon(int r, int g, int b, const char *tip);
+void lendspare_tray_set_icon(const unsigned char *rgba, int size, const char *tip);
 void lendspare_tray_clear_menu(void);
 void lendspare_tray_add_item(const char *label, int tag, int enabled, int checked);
 void lendspare_tray_add_separator(void);

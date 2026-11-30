@@ -111,7 +111,8 @@ func (d *daemon) runContainerJob(j *job) error {
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}
-	if containerWantsGPU(j.Kind, engine.GPUName()) {
+	usesGPU := containerWantsGPU(j.Kind, engine.GPUName())
+	if usesGPU {
 		args = append(args, engine.GPUArgs(d.cfg.docker)...)
 	}
 	// The seller's API keys: handed to docker as a file path, never read, logged or sent.
@@ -137,10 +138,18 @@ func (d *daemon) runContainerJob(j *job) error {
 	defer func() { _ = proc.Command(d.cfg.docker, "rm", "-f", name).Run() }()
 
 	started := time.Now()
-	exitCode, timedOut, oom, err := d.waitContainer(name, j.GUID, time.Duration(limits.timeSec)*time.Second)
+	if usesGPU {
+		d.startGPUJob()
+		defer d.endGPUJob()
+	}
+	exitCode, timedOut, oom, err := d.waitContainer(name, j, usesGPU, time.Duration(limits.timeSec)*time.Second)
 	if errors.Is(err, errStopped) {
 		log.Printf("[lendspare] job %s stopped by the server", short(j.GUID))
 		return nil
+	}
+	var y *yieldError
+	if errors.As(err, &y) {
+		return err
 	}
 	if err != nil {
 		if j.Kind == "grader" {
@@ -258,8 +267,10 @@ func dockerResources(docker string) (int, int64) {
 }
 
 // waitContainer waits for the container to exit, heart-beating the lease every minute.
-// A server that says stop (cancelled, declined) ends it at once.
-func (d *daemon) waitContainer(name, guid string, timeout time.Duration) (exitCode int, timedOut, oom bool, err error) {
+// A server that says stop (cancelled, declined) ends it at once, and so does a reason to hand
+// the job back (yieldFor: a pause, the owner using the card, a card overheating).
+func (d *daemon) waitContainer(name string, j *job, usesGPU bool, timeout time.Duration) (exitCode int, timedOut, oom bool, err error) {
+	guid := j.GUID
 	deadline := time.Now().Add(timeout)
 	lastBeat := time.Now()
 	for {
@@ -276,6 +287,10 @@ func (d *daemon) waitContainer(name, guid string, timeout time.Duration) (exitCo
 		if time.Now().After(deadline) {
 			_ = proc.Command(d.cfg.docker, "kill", name).Run()
 			return 137, true, false, nil
+		}
+		if y := d.yieldFor(j, usesGPU); y != nil {
+			_ = proc.Command(d.cfg.docker, "kill", name).Run()
+			return 0, false, false, y
 		}
 		if time.Since(lastBeat) > time.Minute {
 			lastBeat = time.Now()

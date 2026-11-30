@@ -80,6 +80,10 @@ also carries `deviceId` and `publicKey`, and the poll's answer also carries `con
 
 - `Authorization: Bearer <token>` on the connection's origin only. The work API is unchanged and lives under the
   same origin: `/api/v1/mesh/{pending,submit,heartbeat,capabilities,stats,convert,input,files/…}`.
+- `POST /api/v1/mesh/submit` may carry `yield` with `error`: `owner_paused`, `owner_busy` or `gpu_hot`. The job was
+  handed back because the computer's owner paused or is using the card, or the card is overheating: the server
+  re-queues it and does not count the attempt. Any other `error` re-queues it as a failed attempt. A server that
+  predates the field reads it as a plain `error`.
 - The server refuses work calls outside the connection's scopes: no `compute:offer` → no jobs are leased and
   `capabilities` reports are ignored; no `files:serve` → the files mailbox is closed (`403 scope_missing`).
 - LendSpare sends capabilities and folder names only to a connection whose scopes cover them, and only while the

@@ -25,7 +25,7 @@ import (
 )
 
 // The macOS front end: a menu-bar icon instead of a console, mirroring tray_windows.go - a
-// coloured dot for what it is doing, Pause/Resume, "Start at Login", the log, and Quit.
+// logo whose "S" is coloured for what it is doing (trayicon.go), Pause/Resume, "Start at Login", the log, and Quit.
 // Built on Cocoa directly through cgo (no third-party module, matching the Go-stdlib-only
 // goal for the daemon itself: this file is the one exception, and only when cgo is enabled -
 // see tray_other.go for the console-only fallback used by CGO_ENABLED=0 cross-builds).
@@ -90,11 +90,6 @@ func (a *trayApp) backend() {
 	d.run()
 }
 
-var trayColors = map[level][3]byte{
-	levelIdle: {46, 160, 67}, levelWorking: {37, 99, 235}, levelPaused: {120, 120, 130},
-	levelBusy: {217, 150, 20}, levelError: {200, 50, 50}, levelPairing: {124, 58, 237},
-}
-
 // refresh redraws the icon when what it shows changed (or force, to draw it the first time).
 func (a *trayApp) refresh(force bool) {
 	lvl, text, _ := a.st.snapshot()
@@ -102,10 +97,10 @@ func (a *trayApp) refresh(force bool) {
 		return
 	}
 	a.shown, a.shownTxt = lvl, text
-	c := trayColors[lvl]
+	px := trayIconRGBA(lvl)
 	tip := C.CString("LendSpare - " + text)
 	defer C.free(unsafe.Pointer(tip))
-	C.lendspare_tray_set_icon(C.int(c[0]), C.int(c[1]), C.int(c[2]), tip)
+	C.lendspare_tray_set_icon((*C.uchar)(unsafe.Pointer(&px[0])), 32, tip)
 }
 
 func (a *trayApp) rebuildMenu() {

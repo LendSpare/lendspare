@@ -58,6 +58,12 @@ providers cannot overcommit the GPU. While you use the GPU yourself, LendSpare s
 workflows, local language models you already run (Ollama, LM Studio) and sandboxed containers (no host mounts but a
 per-job directory, egress only through an allow-list proxy). Docker or Podman is needed for the container kinds.
 
+The settings page (tray menu, or `lendspare --settings`) has **Pause computing**: a job that is running is handed back
+at once, unpaid, to another computer. It also steps aside by itself while the card is hotter than your limit (83 °C by
+default) or throttling itself, and while you use the card. **Setup for computing** on the same page checks the
+container engine, the NVIDIA driver and whether containers get the card (a real test run), and for each gap shows the
+commands to run and where, for your system.
+
 ## Security model
 
 - A token is issued only to the device that proved possession of its key, after you confirmed on the device.

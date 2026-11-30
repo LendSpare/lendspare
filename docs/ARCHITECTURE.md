@@ -22,9 +22,9 @@ One Go module (`github.com/LendSpare/lendspare`), standard library only.
 | Identity and config | `config.go` (schema 2, device key, v1 migration); secrets in `internal/secrets` |
 | Connections | `connections.go` (`manager`: add/update/remove/pause, one `apiClient` per (connection, origin)), `origins.go` (allow-list), `api.go` (bearer client, same-origin redirects) |
 | Pairing | `connect.go` (provider description, intent / code / device-code flows, confirmation text, deep-link parsing) |
-| Front ends | `settings.go`, `settings_connections.go`, `settings.html` (loopback page), `tray_windows.go`, `tray_darwin.go|.m|.h`, `tray_menu.go` (shared by both trays), `dialog_*.go`, `autostart_*.go`, `link_*.go` (lendspare:// registration) |
+| Front ends | `settings.go`, `settings_connections.go`, `settings_compute.go` (pause, limits, setup checks, GPU test), `settings.html` (loopback page), `tray_windows.go`, `tray_darwin.go|.m|.h`, `tray_menu.go` (shared by both trays), `dialog_*.go`, `autostart_*.go`, `link_*.go` (lendspare:// registration) |
 | Shared folders | `files_*.go` (store and grants, sealed protocol, relay, direct, mailbox, quota, activity) |
-| Compute | `comfy*.go`, `llm.go`, `container.go`, `curated_image.go`; engine and egress proxy in `internal/` |
+| Compute | `comfy*.go`, `llm.go`, `container.go`, `curated_image.go`, `guard.go` + `guard_daemon.go` (heat, the owner's own use, handing a job back); engine, GPU samples (`engine/sample.go`), setup checks (`engine/setup.go`) and egress proxy in `internal/` |
 
 ## One device, many connections
 
@@ -51,9 +51,48 @@ running; it is written only by this loop. A 401/403 on a claim, report or files 
 disconnected (token deleted, record kept). File sessions are served concurrently (up to four) by a separate poller that
 walks the files-eligible connections.
 
+### Stepping aside: pause, the owner's own use, heat
+
+`gpuGuard` (`guard.go`) turns nvidia-smi samples into two answers, and holds no probes, so every rule is tested
+without a card:
+
+- **Too hot.** At the owner's limit (default 83 °C) or while the card throttles itself for heat or power (clocks event
+  reasons 0x08, 0x20, 0x40, 0x80; the software power cap 0x04 is a card at its normal limit), the loop takes no GPU
+  work; it takes it again 8 °C below the limit. A running job finishes, unless the card is 7 °C past the limit or in
+  hardware thermal slowdown or power brake: then it is handed back.
+- **The owner is using the card.** Between jobs, once nothing of ours ran for 20 s, load above the owner's threshold
+  (default 30 %) on two samples is theirs - a game shows up here on every system. During a job the load is ours, so
+  the owner shows up only as memory: a compute program outside our containers (native Linux, where `docker top` PIDs
+  are host PIDs), or the card's memory rising 800 MB past the level our job settled at in its first 45 s. Windows
+  (WDDM) reports no per-process memory and Docker Desktop's or podman's VM hides the PIDs, so there it is the memory
+  rise alone.
+
+A job is handed back from `waitContainer` (checked every second, the card every 5 s) when the person pauses
+everything (tray or settings page), pauses its connection or switches its computing off, or for the two reasons
+above: the container is killed and `submit` carries `yield` (`owner_paused`, `owner_busy`, `gpu_hot`). The server
+re-queues the job without counting the attempt, and nobody is charged. LLM and ComfyUI jobs are short and run to
+their end; a pause takes effect before the next one. The limits are saved in `config.json` (`compute`).
+
+### A firewall that blocks the program; the tray icon
+
+Every client to a provider or a mailbox goes through `firewallTransport` (`firewall.go`). A dial the system refuses
+(WSAEACCES 10013 on Windows, EACCES or EPERM elsewhere - a firewall or antivirus, not a server that is down) is tried
+again after 1, 2, 4, 8 and 16 seconds, re-sending a body from `GetBody`; still refused, the host is recorded, the
+person gets one desktop notice, the status line turns red and the settings page shows what to allow (the program's
+path, and for the Windows firewall the `New-NetFirewallRule` line). Requests go on, and the first that gets through
+clears it. Tests shorten the schedule to milliseconds (`TestMain`).
+
+The tray icon is the logo (`trayicon.png`, the brand art at 32x32) with its "S" in the state's colour
+(`trayicon.go`): green working or waiting for jobs, yellow paused, stepped aside or waiting for the person, red when
+it cannot work. Windows hides new tray icons; `trayIconVisible()` reads `HKCU\Control Panel\NotifyIconSettings`
+(`IsPromoted`) and the settings page asks the person to show it while it is hidden. A program may not promote itself.
+
 ## Secrets
 
-`secrets.Store` has Get/Set/Delete by name (`device-key`, `token-<connection id>`). `secrets.Open` returns a
+`secrets.Store` has Get/Set/Delete by name (`device-key`, `token-<connection id>`). The OS store is one per user
+account, not per config directory: a config without a device adopts a `device-key` already there and never
+replaces it (another config, the installed app, may depend on it). Tests and side-by-side runs use
+`LENDSPARE_SECRETS=file`. `secrets.Open` returns a
 `secrets.Layered`: the OS store when present, falling back to `secrets.json` (0600 in the 0700 config directory) if the
 store is missing or refuses a write. Windows uses Credential Manager through advapi32 syscalls; macOS the `security`
 tool (`-i`, secret on stdin, hex-encoded); Linux `secret-tool` when a session bus exists. The fallback is what tests use.
