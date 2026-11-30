@@ -1,4 +1,4 @@
-// The Cocoa half of the macOS menu-bar tray: a coloured-dot NSStatusItem and an NSMenu
+// The Cocoa half of the macOS menu-bar tray: the logo NSStatusItem (state colour) and an NSMenu
 // rebuilt just before AppKit shows it. See tray_darwin.go for the Go side and tray_darwin.h
 // for why this lives in its own translation unit instead of the cgo preamble.
 #import "tray_darwin.h"
@@ -31,18 +31,15 @@ static NSMenu *trayMenu;
 
 static MeshMenuTarget *menuTarget;
 
-static NSImage *meshDotImage(int r, int g, int b) {
+// The logo in the state's colour (trayicon.go): size x size straight RGBA, shown at 16 points so
+// the 32-pixel art is exact on a Retina screen.
+static NSImage *logoImage(const unsigned char *rgba, int size) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:size pixelsHigh:size
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
+        bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:size * 4 bitsPerPixel:32];
+    memcpy([rep bitmapData], rgba, (size_t)size * size * 4);
     NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)];
-    [img lockFocus];
-    NSColor *fill = [NSColor colorWithCalibratedRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1.0];
-    NSColor *rim = [NSColor colorWithCalibratedRed:(r / 255.0) * 0.55 green:(g / 255.0) * 0.55 blue:(b / 255.0) * 0.55 alpha:1.0];
-    NSBezierPath *circle = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(1, 1, 14, 14)];
-    [fill setFill];
-    [circle fill];
-    circle.lineWidth = 1.0;
-    [rim setStroke];
-    [circle stroke];
-    [img unlockFocus];
+    [img addRepresentation:rep];
     img.template = NO;
     return img;
 }
@@ -61,8 +58,8 @@ void lendspare_tray_init(void) {
     }];
 }
 
-void lendspare_tray_set_icon(int r, int g, int b, const char *tip) {
-    statusItem.button.image = meshDotImage(r, g, b);
+void lendspare_tray_set_icon(const unsigned char *rgba, int size, const char *tip) {
+    statusItem.button.image = logoImage(rgba, size);
     statusItem.button.toolTip = [NSString stringWithUTF8String:tip];
 }
 

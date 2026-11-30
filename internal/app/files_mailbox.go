@@ -52,7 +52,7 @@ type mailboxTransport struct {
 
 func newMailboxTransport(m mailboxPath) *mailboxTransport {
 	return &mailboxTransport{base: strings.TrimRight(m.URL, "/") + "/" + m.Token,
-		client: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		client: &http.Client{Timeout: 60 * time.Second, Transport: newFirewallTransport(nil), CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errors.New("a mailbox does not redirect")
 		}}}
 }

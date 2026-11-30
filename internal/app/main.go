@@ -28,7 +28,7 @@ var pageDaemon atomic.Pointer[daemon]
 const (
 	textReady        = "LendSpare is ready"
 	textReadyHint    = "Connect from the website where you use LendSpare."
-	daemonVersion    = "0.0.4"
+	daemonVersion    = "0.0.5"
 	envDeprecatedFmt = "%s is no longer used: LendSpare has no default server and takes no token from the environment. Connect from the website where you use LendSpare, or run `lendspare connect`."
 )
 
@@ -37,6 +37,14 @@ func pageStatus() map[string]any {
 	if d := pageDaemon.Load(); d != nil {
 		_, text, jobs := d.st.snapshot()
 		out["status"], out["jobs"], out["paused"] = text, jobs, d.st.isPaused()
+		out["compute"] = d.computeState()
+	}
+	out["firewall"] = firewall.hosts()
+	if visible, known := trayIconVisible(); known {
+		out["trayIcon"] = map[string]any{"visible": visible}
+	}
+	if exe, err := os.Executable(); err == nil {
+		out["exe"] = exe // what to allow in a firewall, or in Full Disk Access on macOS
 	}
 	return out
 }
@@ -241,6 +249,18 @@ type daemon struct {
 	sched    scheduler
 	lastBusy time.Time
 
+	// The GPU guard: heat and the owner's own use (guard.go). gpuMu covers the fields the
+	// settings page reads while the loop writes them.
+	guard       *gpuGuard
+	gpuMu       sync.Mutex
+	gpu         engine.Sample
+	hasGPU      bool
+	hot         bool
+	ownerBusy   bool
+	lastOwnWork time.Time // our last GPU job ended
+	lastYield   string    // why the last job was handed back, for the settings page
+	nextSample  time.Time
+
 	// test hook: replaces the GPU and engine probing with a fixed list of kinds, and the job runner.
 	kindsHook func() []string
 	runHook   func(c connection, j *job)
@@ -256,9 +276,11 @@ type daemon struct {
 }
 
 func newDaemon(cfg config, mgr *manager) *daemon {
-	d := &daemon{cfg: cfg, mgr: mgr, http: &http.Client{Timeout: 60 * time.Second, Transport: roundTripper},
+	d := &daemon{cfg: cfg, mgr: mgr, http: &http.Client{Timeout: 60 * time.Second, Transport: newFirewallTransport(roundTripper)},
 		triedConvert: map[int]bool{}, st: newStatus(), filesWake: make(chan struct{}, 1), reports: map[string]time.Time{},
 		lastBusy: time.Now()}
+	lim := mgr.computeLimits()
+	d.guard = newGPUGuard(lim.MaxTempC, lim.BusyLoadPct, cfg.foreignBusyMB)
 	mgr.onHint = func() {
 		select {
 		case d.filesWake <- struct{}{}:
@@ -353,7 +375,7 @@ func (d *daemon) step() {
 		}
 	}
 
-	busy := false
+	busy, hot := false, false
 	free := -1
 	var kinds []string
 	if d.kindsHook != nil {
@@ -362,19 +384,25 @@ func (d *daemon) step() {
 		if d.cfg.gpuGate {
 			var foreign int
 			foreign, free = engine.GPUState(d.cfg.docker, d.cfg.containerName)
-			busy = foreign >= d.cfg.foreignBusyMB
+			busy, hot = d.observeGPUIdle(foreign)
 		}
 		if busy {
 			d.lastBusy = time.Now()
 		}
-		kinds = d.availableKinds(busy, free)
+		// A hot card takes no GPU work; the CPU kinds go on.
+		kinds = d.availableKinds(busy || hot, free)
+	}
+	if hot && len(kinds) > 0 && !busy {
+		d.st.set(levelBusy, d.guard.heatText())
 	}
 	if len(kinds) == 0 {
 		switch {
 		case busy:
 			d.st.set(levelBusy, "You are using the GPU - stepping aside")
+		case hot:
+			d.st.set(levelBusy, d.guard.heatText())
 		case !engine.Available(d.cfg.docker) && d.llm == nil && d.comfyURL == "":
-			d.st.set(levelError, "No Docker or Podman found - install one to share this GPU")
+			d.st.set(levelError, "No Docker or Podman found - see Computing in the settings")
 		default:
 			d.st.set(levelIdle, "Getting ready")
 		}
@@ -408,6 +436,7 @@ func (d *daemon) step() {
 		}
 		d.sched.served(id)
 		d.st.set(levelWorking, "Working on a job")
+		j.conn = id
 		if d.runHook != nil {
 			d.runHook(c, j)
 		} else {
@@ -416,8 +445,21 @@ func (d *daemon) step() {
 		d.st.jobDone()
 		return
 	}
-	d.st.set(levelIdle, "Ready - waiting for jobs")
+	if !d.firewallStatus() {
+		d.st.set(levelIdle, "Ready - waiting for jobs")
+	}
 	d.sleep()
+}
+
+// firewallStatus puts a refused connection on the status line; the requests go on, so the
+// first one that gets through clears it.
+func (d *daemon) firewallStatus() bool {
+	h := firewall.hosts()
+	if len(h) == 0 {
+		return false
+	}
+	d.st.set(levelError, "A firewall is blocking LendSpare from reaching "+h[0]["host"].(string)+" - see the settings")
+	return true
 }
 
 // availableKinds is what this machine can start right now (GPU gate, containers, local models).
@@ -494,6 +536,14 @@ func (d *daemon) process(j *job) {
 		err = d.runContainerJob(j)
 	default:
 		err = d.runComfyJob(j)
+	}
+	var y *yieldError
+	if errors.As(err, &y) {
+		// Handed back, not failed: the server re-queues it and does not count the attempt.
+		log.Printf("[lendspare] job %s handed back: %s", short(j.GUID), y.text)
+		d.setLastYield(y.text)
+		_ = d.api.submit(map[string]any{"job": j.GUID, "error": y.text, "yield": y.reason})
+		return
 	}
 	if err != nil {
 		log.Printf("[lendspare] job %s failed: %v — reporting", short(j.GUID), err)

@@ -14,14 +14,19 @@ import (
 // processes that are NOT part of our ComfyUI container — the owner's own use. freeMB is
 // the card's free memory (-1 if unknown). Without nvidia-smi both are "nothing known":
 // (0, -1), so a machine without an NVIDIA card is never considered busy.
-func GPUState(docker, container string) (int, int) {
+func GPUState(docker string, containers ...string) (int, int) {
 	free := -1
 	if out, err := proc.Command("nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits").Output(); err == nil {
 		if v, err := strconv.Atoi(firstLine(string(out))); err == nil {
 			free = v
 		}
 	}
-	ours := containerPIDs(docker, container)
+	ours := map[string]bool{}
+	for _, c := range containers {
+		for pid := range containerPIDs(docker, c) {
+			ours[pid] = true
+		}
+	}
 	foreign := 0
 	if out, err := proc.Command("nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits").Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {

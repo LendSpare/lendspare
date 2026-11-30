@@ -37,7 +37,7 @@ var roundTripper http.RoundTripper
 // compromised or impersonated server must not send this machine, with its token, anywhere
 // else - not to another site, not into the owner's LAN.
 func sameOriginClient(server string, timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, Transport: roundTripper, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	return &http.Client{Timeout: timeout, Transport: newFirewallTransport(roundTripper), CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if !sameOrigin(server, req.URL.String()) {
 			return fmt.Errorf("refusing a redirect away from %s", server)
 		}
@@ -74,6 +74,8 @@ type job struct {
 	TimeCapSec   int             `json:"time_cap_sec"`
 	EgressHosts  []string        `json:"egress_hosts"`
 	Inputs       []jobInput      `json:"inputs"`
+
+	conn string // the connection it was claimed from (set by the loop): its pause stops it
 }
 
 type jobLLM struct {

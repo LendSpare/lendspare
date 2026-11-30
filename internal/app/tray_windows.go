@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,7 +18,7 @@ import (
 )
 
 // The Windows front end: a tray icon instead of a console. Double-click the program and it
-// pairs through the browser (first run), then sits in the tray - a coloured dot for what it
+// pairs through the browser (first run), then sits in the tray - the logo, coloured for what it
 // is doing, Pause / Resume, "Start with Windows", the log, and Quit.
 
 const (
@@ -96,11 +95,8 @@ func (a *trayApp) loop() {
 		return
 	}
 	a.created, _, _ = pRegisterWindowMsg.Call(uintptr(unsafe.Pointer(utf16("TaskbarCreated"))))
-	for l, c := range map[level][3]byte{
-		levelIdle: {46, 160, 67}, levelWorking: {37, 99, 235}, levelPaused: {120, 120, 130},
-		levelBusy: {217, 150, 20}, levelError: {200, 50, 50}, levelPairing: {124, 58, 237},
-	} {
-		a.icons[l] = makeIcon(c[0], c[1], c[2])
+	for _, l := range []level{levelIdle, levelWorking, levelPaused, levelBusy, levelError, levelPairing} {
+		a.icons[l] = makeIcon(trayIconRGBA(l))
 	}
 	a.refresh(true)
 	pSetTimer.Call(a.hwnd, 1, 1000, 0)
@@ -162,7 +158,7 @@ func (a *trayApp) firstRunTip() {
 	}
 	_ = os.WriteFile(marker, []byte("1"), 0o600)
 	a.balloon("LendSpare is running",
-		"Its icon is in the hidden icons (the ^ arrow by the clock). Drag it onto the taskbar to keep it visible.")
+		"Its icon is hidden by the clock (the ^ arrow). Keep it visible: drag it onto the taskbar, or Settings > Personalization > Taskbar > Other system tray icons > LendSpare: On.")
 }
 
 func (a *trayApp) balloon(title, text string) {
@@ -302,25 +298,12 @@ func logToFile() {
 	}
 }
 
-// makeIcon draws a 32x32 anti-aliased dot with a darker rim, so the tray shows state by colour.
-func makeIcon(r, g, b byte) uintptr {
+// makeIcon turns the 32x32 logo for a state (trayicon.go, RGBA) into an icon handle.
+func makeIcon(rgba []byte) uintptr {
 	const size = 32
 	pix := make([]byte, size*size*4) // BGRA
-	cx, cy, radius := 15.5, 15.5, 14.0
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			d := math.Hypot(float64(x)-cx, float64(y)-cy)
-			cover := math.Max(0, math.Min(1, radius+0.5-d))
-			if cover == 0 {
-				continue
-			}
-			cr, cg, cb := float64(r), float64(g), float64(b)
-			if d > radius-2.5 { // the rim
-				cr, cg, cb = cr*0.55, cg*0.55, cb*0.55
-			}
-			i := (y*size + x) * 4
-			pix[i], pix[i+1], pix[i+2], pix[i+3] = byte(cb), byte(cg), byte(cr), byte(cover*255)
-		}
+	for i := 0; i+3 < len(rgba) && i+3 < len(pix); i += 4 {
+		pix[i], pix[i+1], pix[i+2], pix[i+3] = rgba[i+2], rgba[i+1], rgba[i], rgba[i+3]
 	}
 	mask := make([]byte, size*size/8) // all zero: the alpha channel decides
 	color, _, _ := pCreateBitmap.Call(size, size, 1, 32, uintptr(unsafe.Pointer(&pix[0])))

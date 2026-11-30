@@ -184,6 +184,9 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 	if r.Method == http.MethodGet && r.URL.Path == "/api/state" {
 		return s.stateJSON(), nil
 	}
+	if out, handled, err := computeAPI(r.Method, r.URL.Path, body); handled {
+		return out, err
+	}
 	if s.files == nil {
 		return nil, errors.New("shared folders could not start - see the log")
 	}

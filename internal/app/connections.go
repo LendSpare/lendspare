@@ -294,6 +294,19 @@ func (m *manager) update(id string, f func(*connection)) error {
 	return errors.New("no such connection")
 }
 
+func (m *manager) computeLimits() computeLimits {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.Compute
+}
+
+func (m *manager) setComputeLimits(l computeLimits) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cfg.Compute = l
+	return m.saveLocked()
+}
+
 func (m *manager) setPaused(id string, p bool) error {
 	return m.update(id, func(c *connection) { c.Paused = p })
 }

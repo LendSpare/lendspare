@@ -46,6 +46,7 @@ var (
 	pRegQueryValueEx     = advapi32.NewProc("RegQueryValueExW")
 	pRegDeleteValue      = advapi32.NewProc("RegDeleteValueW")
 	pRegCloseKey         = advapi32.NewProc("RegCloseKey")
+	pRegEnumKeyEx        = advapi32.NewProc("RegEnumKeyExW")
 )
 
 const (
