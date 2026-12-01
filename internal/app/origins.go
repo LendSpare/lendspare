@@ -15,11 +15,6 @@ import (
 // productionOrigins are the providers new connections may be made to.
 var productionOrigins = []string{"https://lendspare.com", "https://share.brainybrain.com"}
 
-// legacyOrigins are allowed only for a connection that was migrated from a schema-1 config:
-// that server was the default of the previous program, so existing pairings keep working,
-// but nothing new can be connected to it.
-var legacyOrigins = []string{"https://ai.artur.work"}
-
 // originPolicy adds the development origins given with --dev-origin to the fixed lists.
 type originPolicy struct {
 	dev []string // normalised
@@ -69,15 +64,14 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// allowed says whether a connection may be made to, or kept with, this origin. legacy is the
-// connection's own flag: only a migrated one may use a legacy origin.
-func (p originPolicy) allowed(origin string, legacy bool) error {
+// allowed says whether a connection may be made to, or kept with, this origin.
+func (p originPolicy) allowed(origin string) error {
 	n, err := normalizeOrigin(origin)
 	if err != nil {
 		return err
 	}
 	switch {
-	case contains(productionOrigins, n), contains(p.dev, n), legacy && contains(legacyOrigins, n):
+	case contains(productionOrigins, n), contains(p.dev, n):
 		return nil
 	}
 	return fmt.Errorf("%s is not an allowed provider", hostOf(n))

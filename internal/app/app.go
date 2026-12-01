@@ -30,8 +30,6 @@ func openApp(cfg config) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The secret store and the config come first: loadConfig may migrate files.json before
-	// the files store reads it.
 	store := secrets.Open(configDir())
 	mgr, err := openManager(store, policy)
 	if err != nil {

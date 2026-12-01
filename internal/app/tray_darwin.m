@@ -13,11 +13,11 @@ extern void goLendSpareMenuNeedsUpdate(void);
 static NSStatusItem *statusItem;
 static NSMenu *trayMenu;
 
-@interface MeshMenuTarget : NSObject<NSMenuDelegate>
+@interface LendSpareMenuTarget : NSObject<NSMenuDelegate>
 - (void)itemClicked:(id)sender;
 @end
 
-@implementation MeshMenuTarget
+@implementation LendSpareMenuTarget
 - (void)itemClicked:(id)sender {
     NSMenuItem *item = (NSMenuItem *)sender;
     goLendSpareTrayClick((int)item.tag);
@@ -29,7 +29,7 @@ static NSMenu *trayMenu;
 }
 @end
 
-static MeshMenuTarget *menuTarget;
+static LendSpareMenuTarget *menuTarget;
 
 // The logo in the state's colour (trayicon.go): size x size straight RGBA, shown at 16 points so
 // the 32-pixel art is exact on a Retina screen.
@@ -48,7 +48,7 @@ void lendspare_tray_init(void) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; // menu-bar only, no Dock icon
     statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    menuTarget = [MeshMenuTarget new];
+    menuTarget = [LendSpareMenuTarget new];
     trayMenu = [[NSMenu alloc] init];
     trayMenu.delegate = menuTarget;
     trayMenu.autoenablesItems = NO;

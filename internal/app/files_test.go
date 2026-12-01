@@ -345,7 +345,7 @@ func TestWritesNeedAWritableShareAWriteSessionAndWriteAccess(t *testing.T) {
 	if got := serve(t, fsv, s, "write", writeReq("out/new.txt", data, mtime, "never"), data).last(t); got["unchanged"] != true {
 		t.Fatalf("again: %v", got)
 	}
-	leftovers, _ := filepath.Glob(filepath.Join(dir, "out", ".*mesh-part*"))
+	leftovers, _ := filepath.Glob(filepath.Join(dir, "out", ".*lendspare-part*"))
 	if len(leftovers) != 0 {
 		t.Fatalf("temp files left: %v", leftovers)
 	}
@@ -546,7 +546,7 @@ func TestShareRulesOnThisComputer(t *testing.T) {
 
 func TestTheCrossLanguageVector(t *testing.T) {
 	// Fixed keys and messages: the same file is checked by aMount's PHP Seal test, so the
-	// two implementations cannot drift. MESH_WRITE_VECTOR=1 writes it again.
+	// two implementations cannot drift. LENDSPARE_WRITE_VECTOR=1 writes it again.
 	k := func(b byte) *ecdh.PrivateKey {
 		p, _ := ecdh.X25519().NewPrivateKey(bytes.Repeat([]byte{b}, 32))
 		return p
@@ -601,13 +601,13 @@ func TestTheCrossLanguageVector(t *testing.T) {
 		"token": token, "tokenHash": tokenHashHex(token), "ticket": ticket,
 	}
 	path := filepath.Join("testdata", "files-vector.json")
-	if os.Getenv("MESH_WRITE_VECTOR") == "1" {
+	if os.Getenv("LENDSPARE_WRITE_VECTOR") == "1" {
 		b, _ := json.MarshalIndent(vector, "", "  ")
 		_ = os.WriteFile(path, append(b, '\n'), 0o644)
 	}
 	b, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("%v (run once with MESH_WRITE_VECTOR=1)", err)
+		t.Fatalf("%v (run once with LENDSPARE_WRITE_VECTOR=1)", err)
 	}
 	var pinned map[string]string
 	_ = json.Unmarshal(b, &pinned)

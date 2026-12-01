@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/LendSpare/lendspare/internal/secrets"
 )
 
 const testIntentA = "intent-aaaaaaaaaaaaaaaaaaaaaaaa"
@@ -307,25 +305,19 @@ func TestOriginAllowList(t *testing.T) {
 	}
 	ok := []string{"https://lendspare.com", "https://share.brainybrain.com", "https://LENDSPARE.com:443", "https://lendspare.com/"}
 	for _, o := range ok {
-		if err := pol.allowed(o, false); err != nil {
+		if err := pol.allowed(o); err != nil {
 			t.Errorf("%s refused: %v", o, err)
 		}
 	}
 	bad := []string{"http://lendspare.com", "https://lendspare.com:8443", "https://lendspare.com.evil.com", "https://evil.example",
 		"https://user@lendspare.com", "https://lendspare.com/path", "https://ai.artur.work", "https://share.artur.work", "", "javascript:alert(1)", "https://lendspare.com?x=1"}
 	for _, o := range bad {
-		if pol.allowed(o, false) == nil {
+		if pol.allowed(o) == nil {
 			t.Errorf("%q accepted", o)
 		}
 	}
-	if pol.allowed("https://ai.artur.work", true) != nil {
-		t.Error("a legacy origin must be allowed for a migrated connection")
-	}
-	if pol.allowed("https://evil.example", true) == nil {
-		t.Error("the legacy flag must not open other origins")
-	}
 	dev, _ := newOriginPolicy([]string{"http://localhost:8080"})
-	if dev.allowed("http://localhost:8080", false) != nil || dev.allowed("http://localhost:8081", false) == nil {
+	if dev.allowed("http://localhost:8080") != nil || dev.allowed("http://localhost:8081") == nil {
 		t.Error("a dev origin is allowed exactly, with scheme and port")
 	}
 	if _, err := dev.fromParam("localhost:8080"); err != nil {
@@ -604,126 +596,6 @@ func TestAFolderIsServedOnlyThroughTheConnectionItIsGrantedTo(t *testing.T) {
 	_ = fsv.handle("another-connection", c.t, "read", env, fromInfo{})
 	if got := c.last(t); len(got["shares"].([]any)) != 0 {
 		t.Fatalf("the folder list leaked to another connection: %v", got)
-	}
-}
-
-// --- migration -------------------------------------------------------------------------------
-
-func writeV1(t *testing.T, server string) {
-	t.Helper()
-	dir := configDir()
-	_ = os.MkdirAll(dir, 0o700)
-	v1, _ := json.Marshal(map[string]any{"server": server, "token": "old-token-secret", "workerId": 4, "name": "Gaming PC"})
-	_ = os.WriteFile(filepath.Join(dir, "config.json"), v1, 0o600)
-	files := `{"shares":[{"name":"Docs","path":"/x","enabled":true,"quotaBytes":1},{"name":"Pics","path":"/y","enabled":true,"quotaBytes":1}],"sites":[],"direct":{"enabled":false,"port":47321},"pipelineTrust":null,"denied":{}}`
-	_ = os.WriteFile(filepath.Join(dir, "files.json"), []byte(files), 0o600)
-}
-
-func TestSchemaOneMigration(t *testing.T) {
-	isolateConfig(t)
-	policy, _ := newOriginPolicy([]string{"http://127.0.0.1:5555"})
-	writeV1(t, "http://127.0.0.1:5555/")
-	logs := captureLog(t)
-	secrets := secrets.NewFile(configDir())
-	m, err := openManager(secrets, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	list := m.list()
-	if len(list) != 1 {
-		t.Fatalf("connections = %d", len(list))
-	}
-	c := list[0]
-	if c.Origin != "http://127.0.0.1:5555" || !c.has(scopeCompute) || !c.has(scopeFiles) || len(c.Scopes) != 2 || !c.Compute || c.WorkerID != 4 || c.State != stateConnected {
-		t.Fatalf("migrated = %+v", c)
-	}
-	if m.tokenOf(c.ID) != "old-token-secret" {
-		t.Fatal("the old token was not carried over")
-	}
-	for _, f := range []string{"config.json", "files.json"} {
-		if _, err := os.Stat(filepath.Join(configDir(), "backup-v1", f)); err != nil {
-			t.Fatalf("no backup of %s: %v", f, err)
-		}
-	}
-	backup, _ := os.ReadFile(filepath.Join(configDir(), "backup-v1", "config.json"))
-	if !strings.Contains(string(backup), `"server"`) {
-		t.Fatal("the backup is not the schema-1 original")
-	}
-	raw, _ := os.ReadFile(configPath())
-	if strings.Contains(string(raw), "old-token-secret") {
-		t.Fatal("the token is in the new config.json")
-	}
-	store, err := openFilesStore(filepath.Join(configDir(), "files.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	shares := store.snapshot().Shares
-	if len(shares) != 2 || !shares[0].grantedTo(c.ID) || !shares[1].grantedTo(c.ID) {
-		t.Fatalf("grants = %+v", shares)
-	}
-	other, _ := m.upsert(connection{Origin: "http://127.0.0.1:5555", Account: "someone else", Service: "mount", Scopes: []string{scopeFiles}}, "t2")
-	if _, ok := store.shareFor("Docs", other.ID); ok {
-		t.Fatal("existing folders must be granted to the migrated connection only")
-	}
-	if strings.Contains(logs.String(), "old-token-secret") {
-		t.Fatal("the token reached a log line")
-	}
-
-	// Idempotent: a second start changes nothing.
-	filesBefore, _ := os.ReadFile(filepath.Join(configDir(), "files.json"))
-	m2, err := openManager(secrets, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := m2.list(); len(got) != 2 || got[0].ID != c.ID {
-		t.Fatalf("second start: %+v", got)
-	}
-	filesAfter, _ := os.ReadFile(filepath.Join(configDir(), "files.json"))
-	if !bytes.Equal(filesBefore, filesAfter) {
-		t.Fatal("files.json was rewritten by the second start")
-	}
-	if m2.device().ID != m.device().ID {
-		t.Fatal("the device identity changed")
-	}
-}
-
-func TestMigratedLegacyOriginKeepsWorkingButIsNotNew(t *testing.T) {
-	isolateConfig(t)
-	writeV1(t, "https://ai.artur.work")
-	policy, _ := newOriginPolicy(nil)
-	m, err := openManager(secrets.NewFile(configDir()), policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := m.list()[0]
-	if !c.Legacy || c.Origin != "https://ai.artur.work" || !m.usable(c) {
-		t.Fatalf("legacy connection = %+v usable=%v", c, m.usable(c))
-	}
-	if _, err := m.upsert(connection{Origin: "https://ai.artur.work", Service: "ai", Account: "x", Scopes: []string{scopeCompute}}, "t"); err == nil {
-		t.Fatal("a new connection to a legacy origin must be refused")
-	}
-}
-
-func TestMigrationCopiesThePreviousProgramsDirectory(t *testing.T) {
-	isolateConfig(t)
-	old := legacyConfigDir()
-	_ = os.MkdirAll(old, 0o700)
-	v1, _ := json.Marshal(map[string]any{"server": "https://ai.artur.work", "token": "t"})
-	_ = os.WriteFile(filepath.Join(old, "config.json"), v1, 0o600)
-	_ = os.WriteFile(filepath.Join(old, "files.key"), []byte("key"), 0o600)
-	policy, _ := newOriginPolicy(nil)
-	m, err := openManager(secrets.NewFile(configDir()), policy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(m.list()) != 1 {
-		t.Fatal("the old pairing was not migrated")
-	}
-	if b, err := os.ReadFile(filepath.Join(configDir(), "files.key")); err != nil || string(b) != "key" {
-		t.Fatal("files.key was not copied")
-	}
-	if _, err := os.Stat(filepath.Join(old, "config.json")); err != nil {
-		t.Fatal("the old directory must be left as it was")
 	}
 }
 

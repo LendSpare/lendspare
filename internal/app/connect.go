@@ -323,7 +323,7 @@ func (p *pairer) fromCode(providerHost, code string) (map[string]any, error) {
 }
 
 func (p *pairer) begin(kind, origin, secret string) (map[string]any, error) {
-	if err := p.m.policy.allowed(origin, false); err != nil {
+	if err := p.m.policy.allowed(origin); err != nil {
 		return nil, err
 	}
 	pc := p.client(origin)
