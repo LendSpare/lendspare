@@ -25,6 +25,8 @@
 //	lendspare connect               connect to a provider from the terminal
 //	lendspare connections           list the connections
 //	lendspare disconnect <id>       remove one
+//	lendspare status, pause, gpus, limits, compute, folders, questions, setup, ...
+//	                                what the settings page does, from a terminal (`lendspare help`)
 //	lendspare --version
 package main
 

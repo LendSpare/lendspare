@@ -27,11 +27,43 @@ func TestIsPodman(t *testing.T) {
 }
 
 func TestGPUArgsPerEngine(t *testing.T) {
-	if got := GPUArgs("docker"); !reflect.DeepEqual(got, []string{"--gpus", "all"}) {
-		t.Errorf("docker: %v", got)
+	for _, c := range []struct {
+		bin   string
+		uuids []string
+		want  []string
+	}{
+		{"docker", nil, []string{"--gpus", "all"}},
+		{"podman", nil, []string{"--device", "nvidia.com/gpu=all"}},
+		{"docker", []string{"GPU-a"}, []string{"--gpus", "device=GPU-a"}},
+		{"docker", []string{"GPU-a", "GPU-b"}, []string{"--gpus", `"device=GPU-a,GPU-b"`}},
+		{"podman", []string{"GPU-a", "GPU-b"}, []string{"--device", "nvidia.com/gpu=GPU-a", "--device", "nvidia.com/gpu=GPU-b"}},
+		{"docker", []string{}, nil},
+		{"podman", []string{}, nil},
+	} {
+		if got := GPUArgs(c.bin, c.uuids); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s %v: %v", c.bin, c.uuids, got)
+		}
 	}
-	if got := GPUArgs("podman"); !reflect.DeepEqual(got, []string{"--device", "nvidia.com/gpu=all"}) {
-		t.Errorf("podman: %v", got)
+}
+
+func TestGPUStateCountsOnlyTheChosenCards(t *testing.T) {
+	free := "GPU-a, 2000\nGPU-b, 9000\n"
+	if got := parseFree(free, nil); got != 9000 {
+		t.Errorf("all cards: %d", got)
+	}
+	if got := parseFree(free, []string{"GPU-a"}); got != 2000 {
+		t.Errorf("card a: %d", got)
+	}
+	if got := parseFree(free, []string{}); got != -1 {
+		t.Errorf("no card: %d", got)
+	}
+	apps := "100, 700, GPU-a\n200, 1500, GPU-b\n300, 400, GPU-b\n"
+	ours := map[string]bool{"300": true}
+	if got := parseForeign(apps, ours, nil); got != 2200 {
+		t.Errorf("all cards: %d", got)
+	}
+	if got := parseForeign(apps, ours, []string{"gpu-b"}); got != 1500 {
+		t.Errorf("card b: %d", got)
 	}
 }
 

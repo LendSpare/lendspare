@@ -45,7 +45,9 @@ func (d *daemon) startComfyContainer() {
 		"run", "-d", "--name", d.cfg.containerName, "--rm",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512",
 	}
-	args = append(args, engine.GPUArgs(d.cfg.docker)...)
+	_, uuids := d.gpuChoice()
+	d.comfyGPUs = gpuKey(uuids)
+	args = append(args, engine.GPUArgs(d.cfg.docker, uuids)...)
 	args = append(args, "--memory", "16g")
 	isolated := d.cfg.comfyNetwork != "bridge"
 	if isolated {

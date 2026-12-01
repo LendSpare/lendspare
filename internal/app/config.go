@@ -67,8 +67,9 @@ type appConfig struct {
 
 // computeLimits are the owner's limits from the settings page; zero is the default (gpuGuard).
 type computeLimits struct {
-	MaxTempC    int `json:"maxTempC,omitempty"`    // stop taking GPU work at this temperature
-	BusyLoadPct int `json:"busyLoadPct,omitempty"` // between jobs, other programs' load above this is the owner's
+	MaxTempC    int      `json:"maxTempC,omitempty"`    // stop taking GPU work at this temperature
+	BusyLoadPct int      `json:"busyLoadPct,omitempty"` // between jobs, other programs' load above this is the owner's
+	OffGPUs     []string `json:"offGPUs,omitempty"`     // UUIDs of the NVIDIA cards LendSpare may not use
 }
 
 // configDir is where the config, the settings, the log and the installed copy live.

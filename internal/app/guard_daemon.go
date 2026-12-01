@@ -18,16 +18,22 @@ var (
 	yieldHot    = &yieldError{"gpu_hot", "the graphics card is overheating"}
 )
 
-// observeGPUIdle samples the card between jobs: is the owner using it, is it too hot.
+// observeGPUIdle samples the cards LendSpare may use between jobs: is the owner using one,
+// is one too hot. Cards switched off are the owner's alone and are not watched.
 func (d *daemon) observeGPUIdle(foreignMB int) (busy, hot bool) {
-	s, ok := engine.SampleGPU()
+	cards, ok := d.readCards()
+	allowed, _ := chooseGPUs(cards, d.mgr.computeLimits().OffGPUs)
 	d.gpuMu.Lock()
 	defer d.gpuMu.Unlock()
-	d.hasGPU = ok
 	if !ok {
 		d.hot, d.ownerBusy = false, foreignMB >= d.cfg.foreignBusyMB
 		return d.ownerBusy, false
 	}
+	if len(allowed) == 0 {
+		d.hot, d.ownerBusy, d.gpu = false, false, engine.Combine(nil)
+		return false, false
+	}
+	s := engine.Combine(allowed)
 	d.gpu = s
 	d.hot, _ = d.guard.observeHeat(s)
 	d.ownerBusy = d.guard.observeIdle(s, foreignMB, time.Since(d.lastOwnWork) < ownWorkGrace, time.Now())
@@ -35,8 +41,9 @@ func (d *daemon) observeGPUIdle(foreignMB int) (busy, hot bool) {
 }
 
 // startGPUJob and endGPUJob bracket a job that uses the card.
-func (d *daemon) startGPUJob() {
+func (d *daemon) startGPUJob(cards string) {
 	d.gpuMu.Lock()
+	d.jobGPUs = cards
 	d.guard.startJob(time.Now())
 	d.nextSample = time.Now().Add(sampleEvery)
 	d.gpuMu.Unlock()
@@ -49,8 +56,9 @@ func (d *daemon) endGPUJob() {
 }
 
 // yieldFor is checked every second while a job runs: a reason to hand it back, or nil. A
-// pause (everything, or the job's own connection) applies to every kind; the card's checks
-// only to a job that uses it, every sampleEvery.
+// pause (everything, or the job's own connection) applies to every kind; the cards' checks
+// only to a job that uses them, every sampleEvery - and a card it was handed, switched off
+// since, is a pause.
 func (d *daemon) yieldFor(j *job, usesGPU bool) *yieldError {
 	if d.st.isPaused() {
 		return yieldPaused
@@ -60,18 +68,27 @@ func (d *daemon) yieldFor(j *job, usesGPU bool) *yieldError {
 			return yieldPaused
 		}
 	}
-	if !usesGPU || !d.cfg.gpuGate || time.Now().Before(d.nextSample) {
+	if !usesGPU || time.Now().Before(d.nextSample) {
 		return nil
 	}
 	d.nextSample = time.Now().Add(sampleEvery)
-	s, ok := engine.SampleGPU()
-	if !ok {
+	cards, ok := d.readCards()
+	allowed, all := chooseGPUs(cards, d.mgr.computeLimits().OffGPUs)
+	uuids := gpuUUIDs(allowed, all)
+	d.gpuMu.Lock()
+	moved := ok && d.jobGPUs != gpuKey(uuids)
+	d.gpuMu.Unlock()
+	if moved {
+		return yieldPaused
+	}
+	if !ok || !d.cfg.gpuGate || len(allowed) == 0 {
 		return nil
 	}
-	foreign, _ := engine.GPUState(d.cfg.docker, d.cfg.containerName, jobContainer(j))
+	s := engine.Combine(allowed)
+	foreign, _ := engine.GPUState(d.cfg.docker, uuids, d.cfg.containerName, jobContainer(j))
 	d.gpuMu.Lock()
 	defer d.gpuMu.Unlock()
-	d.gpu, d.hasGPU = s, true
+	d.gpu = s
 	hot, critical := d.guard.observeHeat(s)
 	d.hot = hot
 	if critical {
@@ -102,7 +119,7 @@ func (d *daemon) computeState() map[string]any {
 		"paused": d.st.isPaused(), "engine": d.cfg.docker, "gpuGate": d.cfg.gpuGate,
 		"hasGPU": d.hasGPU, "hot": d.hot, "ownerBusy": d.ownerBusy, "lastYield": d.lastYield,
 		"maxTempC": d.guard.maxTempC, "busyLoadPct": d.guard.busyLoadPct,
-		"limits": lim,
+		"limits": lim, "cards": d.cardsState(lim.OffGPUs),
 	}
 	if d.hasGPU {
 		out["gpu"] = d.gpu

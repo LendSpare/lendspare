@@ -111,9 +111,10 @@ func (d *daemon) runContainerJob(j *job) error {
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}
-	usesGPU := containerWantsGPU(j.Kind, engine.GPUName())
+	allowed, uuids := d.gpuChoice()
+	usesGPU := containerWantsGPU(j.Kind, gpuLabel(allowed))
 	if usesGPU {
-		args = append(args, engine.GPUArgs(d.cfg.docker)...)
+		args = append(args, engine.GPUArgs(d.cfg.docker, uuids)...)
 	}
 	// The seller's API keys: handed to docker as a file path, never read, logged or sent.
 	// Only to an image the owner trusts by digest: a compromised server could otherwise route a
@@ -139,7 +140,7 @@ func (d *daemon) runContainerJob(j *job) error {
 
 	started := time.Now()
 	if usesGPU {
-		d.startGPUJob()
+		d.startGPUJob(gpuKey(uuids))
 		defer d.endGPUJob()
 	}
 	exitCode, timedOut, oom, err := d.waitContainer(name, j, usesGPU, time.Duration(limits.timeSec)*time.Second)
