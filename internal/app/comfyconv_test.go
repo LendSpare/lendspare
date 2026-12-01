@@ -44,7 +44,7 @@ func newFakeComfy(t *testing.T) *fakeComfy {
 				return
 			}
 			f.uploaded, _ = io.ReadAll(file)
-			fmt.Fprint(w, `{"name":"mesh-image.png","subfolder":"","type":"input"}`)
+			fmt.Fprint(w, `{"name":"uploaded-image.png","subfolder":"","type":"input"}`)
 		case "/prompt":
 			var body struct {
 				Prompt map[string]any `json:"prompt"`
@@ -208,7 +208,7 @@ func TestTypedJobUploadsItsInputImageAndLeavesThePromptAlone(t *testing.T) {
 	if len(images) != 1 {
 		t.Fatalf("images: %d", len(images))
 	}
-	if inputsOf(c.prompt, "1")["image"] != "mesh-image.png" {
+	if inputsOf(c.prompt, "1")["image"] != "uploaded-image.png" {
 		t.Fatalf("placeholder not filled: %v", c.prompt["1"])
 	}
 	if inputsOf(c.prompt, "2")["text"] != "keep {{prompt}} and {{input:image}} as typed" {

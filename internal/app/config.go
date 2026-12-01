@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +49,6 @@ type connection struct {
 	Name     string    `json:"name,omitempty"`    // what this computer is called there
 	Paused   bool      `json:"paused,omitempty"`  // stops this connection's workers, nothing else
 	Compute  bool      `json:"compute,omitempty"` // the local switch: off for every new connection
-	Legacy   bool      `json:"legacy,omitempty"`  // migrated from schema 1: may use a legacy origin
 	Added    time.Time `json:"added"`
 }
 
@@ -89,9 +86,6 @@ func userConfigBase() string {
 	}
 	return base
 }
-
-// legacyConfigDir is where the previous program (version 2.x of the daemon) kept its files.
-func legacyConfigDir() string { return filepath.Join(userConfigBase(), "mesh-daemon") }
 
 func configPath() string { return filepath.Join(configDir(), "config.json") }
 
@@ -158,137 +152,21 @@ func loadDeviceKey(store secrets.Store) (ed25519.PrivateKey, error) {
 	return ed25519.NewKeyFromSeed(seed), nil
 }
 
-// --- loading, with the one-time migration ------------------------------------------------
+// --- loading -----------------------------------------------------------------------------
 
-// v1Config is what the previous program kept: one server, one token.
-type v1Config struct {
-	Server   string `json:"server"`
-	Token    string `json:"token"`
-	WorkerID int    `json:"workerId"`
-	Name     string `json:"name"`
-}
-
-// loadConfig reads config.json, migrating a schema-1 file (and the old program's directory)
-// once. The originals stay as copies under backup-v1/, so the step can be undone by hand.
-func loadConfig(store secrets.Store) (appConfig, error) {
-	dir := configDir()
-	if _, err := os.Stat(configPath()); errors.Is(err, os.ErrNotExist) {
-		copyLegacyFiles(legacyConfigDir(), dir)
-	}
+func loadConfig() (appConfig, error) {
 	cfg := appConfig{SchemaVersion: configSchema}
 	b, err := os.ReadFile(configPath())
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		upgradeFilesJSON(dir, "")
 		return cfg, nil
 	case err != nil:
 		return cfg, err
 	}
-	var probe struct {
-		SchemaVersion int `json:"schemaVersion"`
-	}
-	if err := json.Unmarshal(b, &probe); err != nil {
+	if err := json.Unmarshal(b, &cfg); err != nil {
 		return cfg, fmt.Errorf("%s: %w", configPath(), err)
 	}
-	if probe.SchemaVersion >= configSchema {
-		return cfg, json.Unmarshal(b, &cfg)
-	}
-	return migrateV1(dir, b, store)
-}
-
-// copyLegacyFiles copies (never moves) the previous program's files into a fresh directory.
-func copyLegacyFiles(from, to string) {
-	for _, name := range []string{"config.json", "files.json", "files.key", "files-activity.log"} {
-		src, err := os.Open(filepath.Join(from, name))
-		if err != nil {
-			continue
-		}
-		if err := os.MkdirAll(to, 0o700); err == nil {
-			if dst, err := os.OpenFile(filepath.Join(to, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
-				_, _ = io.Copy(dst, src)
-				dst.Close()
-			}
-		}
-		src.Close()
-	}
-}
-
-func migrateV1(dir string, raw []byte, store secrets.Store) (appConfig, error) {
-	cfg := appConfig{SchemaVersion: configSchema}
-	var old v1Config
-	if err := json.Unmarshal(raw, &old); err != nil {
-		return cfg, err
-	}
-	backup := filepath.Join(dir, "backup-v1")
-	if err := os.MkdirAll(backup, 0o700); err != nil {
-		return cfg, err
-	}
-	if _, err := os.Stat(filepath.Join(backup, "config.json")); errors.Is(err, os.ErrNotExist) {
-		if err := os.WriteFile(filepath.Join(backup, "config.json"), raw, 0o600); err != nil {
-			return cfg, err
-		}
-	}
-	grantTo := ""
-	origin, err := normalizeOrigin(old.Server)
-	if err == nil && old.Token != "" {
-		id := newUUIDv4()
-		conn := connection{ID: id, Provider: hostOf(origin), Origin: origin, Service: "ai",
-			Scopes: []string{scopeCompute, scopeFiles}, WorkerID: old.WorkerID, State: stateConnected,
-			Name: old.Name, Compute: true, Legacy: contains(legacyOrigins, origin), Added: time.Now().UTC()}
-		if err := store.Set(secretToken(id), old.Token); err != nil {
-			return cfg, fmt.Errorf("cannot keep the old pairing: %w", err)
-		}
-		cfg.Connections = []connection{conn}
-		grantTo = id
-		log.Printf("[config] migrated the previous pairing with %s to a connection with the rights it had", conn.Provider)
-	} else if old.Token != "" {
-		log.Printf("[config] the previous pairing names no usable server; it was not migrated (a copy is in %s)", backup)
-	}
-	if _, err := ensureDevice(&cfg, store); err != nil {
-		return cfg, err
-	}
-	upgradeFilesJSON(dir, grantTo)
-	b, _ := json.MarshalIndent(cfg, "", "  ")
-	return cfg, writeFileAtomic(filepath.Join(dir, "config.json"), b)
-}
-
-// upgradeFilesJSON stamps files.json with schema 2 and grants its folders to the migrated
-// connection only. It runs once (the stamp) and never widens anything: with no migrated
-// connection no folder is granted to anybody.
-func upgradeFilesJSON(dir, grantTo string) {
-	path := filepath.Join(dir, "files.json")
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var doc map[string]json.RawMessage
-	if json.Unmarshal(b, &doc) != nil {
-		return
-	}
-	var version int
-	_ = json.Unmarshal(doc["schemaVersion"], &version)
-	if version >= configSchema {
-		return
-	}
-	backup := filepath.Join(dir, "backup-v1")
-	_ = os.MkdirAll(backup, 0o700)
-	if _, err := os.Stat(filepath.Join(backup, "files.json")); errors.Is(err, os.ErrNotExist) {
-		_ = os.WriteFile(filepath.Join(backup, "files.json"), b, 0o600)
-	}
-	var shares []map[string]any
-	_ = json.Unmarshal(doc["shares"], &shares)
-	for _, s := range shares {
-		s["connections"] = []string{}
-		if grantTo != "" {
-			s["connections"] = []string{grantTo}
-		}
-	}
-	doc["shares"], _ = json.Marshal(shares)
-	doc["schemaVersion"] = json.RawMessage("2")
-	out, _ := json.MarshalIndent(doc, "", "  ")
-	if err := writeFileAtomic(path, out); err != nil {
-		log.Printf("[config] could not upgrade files.json: %v", err)
-	}
+	return cfg, nil
 }
 
 // machineName is the suggestion shown to a provider ("Gaming PC").

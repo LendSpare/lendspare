@@ -66,7 +66,7 @@ func TestProductJobUploadsThePhotoAndSubmitsTheComposite(t *testing.T) {
 	if string(c.uploaded) != string(photo) {
 		t.Fatal("the product photo was not uploaded to ComfyUI")
 	}
-	if inputsOf(c.prompt, "1")["image"] != "mesh-image.png" {
+	if inputsOf(c.prompt, "1")["image"] != "uploaded-image.png" {
 		t.Fatalf("LoadImage placeholder not filled: %v", c.prompt["1"])
 	}
 	if inputsOf(c.prompt, "7")["text"] != "on a marble counter, keep {{input:image}} literally" {

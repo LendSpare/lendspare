@@ -139,15 +139,6 @@ says why. A running job finishes, and shared folders are not affected.
 - `lendspare disconnect`, or *Disconnect* on the page, tells the provider and deletes that token. If the provider
   revokes you, the connection shows as disconnected and only its worker stops.
 
-## Upgrading from the mesh-daemon
-
-On first start LendSpare copies the old program's files into its own directory and migrates them once: the old
-server/token pairing becomes one connection with exactly the rights it had (`compute:offer`, `files:serve`, computing
-on), and its shared folders are granted to that connection only. Originals are kept under `backup-v1/` (and the old
-directory is left untouched). A migrated connection to `https://ai.artur.work` is kept but no longer served there (the marketplace moved to
-lendspare.com): connect the computer to lendspare.com instead. No new connection can be
-made to that origin.
-
 ## Building
 
 ```
@@ -166,7 +157,4 @@ Standard library only; no third-party module. Docker:
 
 ## Environment variables
 
-`LENDSPARE_IMAGE`, `LENDSPARE_ENGINE`, `LENDSPARE_SELF_IMAGE`, `LENDSPARE_CONFIG_DIR`, `LENDSPARE_SECRETS`. The old `MESH_IMAGE`,
-`MESH_ENGINE` and `MESH_SELF_IMAGE` are still read as fallbacks and are **deprecated**. `MESH_SERVER` and
-`MESH_TOKEN` (and the `--server`, `--token`, `--pair`, `--forget` flags) are gone: LendSpare has no default server and
-takes no token from the environment; it prints a message saying so.
+`LENDSPARE_IMAGE`, `LENDSPARE_ENGINE`, `LENDSPARE_SELF_IMAGE`, `LENDSPARE_CONFIG_DIR`, `LENDSPARE_SECRETS`.

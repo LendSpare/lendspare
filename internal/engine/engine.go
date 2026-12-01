@@ -107,8 +107,5 @@ func topArgs(bin, container string) []string {
 // compose file): the egress sidecar is started from it, because a path inside this
 // container means nothing to the host's engine.
 func SelfImage() string {
-	if v := os.Getenv("LENDSPARE_SELF_IMAGE"); v != "" {
-		return v
-	}
-	return os.Getenv("MESH_SELF_IMAGE") // deprecated name
+	return os.Getenv("LENDSPARE_SELF_IMAGE")
 }

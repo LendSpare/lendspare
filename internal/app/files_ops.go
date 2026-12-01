@@ -406,7 +406,7 @@ func (fsv *filesService) list(root *os.Root, share shareConfig, rel string, req 
 		sort.Slice(items, func(i, j int) bool { return items[i].Name() < items[j].Name() })
 		for _, it := range items {
 			name := it.Name()
-			if (strings.HasPrefix(name, ".") && !share.AllowHidden) || strings.Contains(name, ".lendspare-part-") || strings.Contains(name, ".share-part-") || strings.Contains(name, ".mesh-part-") {
+			if (strings.HasPrefix(name, ".") && !share.AllowHidden) || strings.Contains(name, ".lendspare-part-") || strings.Contains(name, ".share-part-") {
 				continue
 			}
 			child := name

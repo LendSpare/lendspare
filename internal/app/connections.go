@@ -34,10 +34,10 @@ type manager struct {
 	onHint   func()          // a provider says a site waits on the shared folders
 }
 
-// openManager loads (and if needed migrates) the config and makes sure the device has its
-// identity. Nothing here touches the network.
+// openManager loads the config and makes sure the device has its identity. Nothing here
+// touches the network.
 func openManager(store secrets.Store, policy originPolicy) (*manager, error) {
-	cfg, err := loadConfig(store)
+	cfg, err := loadConfig()
 	if err != nil {
 		return nil, err
 	}
@@ -150,14 +150,14 @@ func (m *manager) get(id string) (connection, bool) {
 }
 
 // usable: connected, and its origin is still allowed (a development origin only while the
-// flag is given, a legacy one only for a migrated connection).
+// flag is given).
 func (m *manager) usable(c connection) bool {
-	return c.State == stateConnected && m.policy.allowed(c.Origin, c.Legacy) == nil
+	return c.State == stateConnected && m.policy.allowed(c.Origin) == nil
 }
 
 // blockReason explains why a connection that is not disconnected still does not run.
 func (m *manager) blockReason(c connection) string {
-	if err := m.policy.allowed(c.Origin, c.Legacy); err != nil {
+	if err := m.policy.allowed(c.Origin); err != nil {
 		return err.Error() + " (a development origin needs --dev-origin)"
 	}
 	return ""
@@ -175,7 +175,7 @@ func (m *manager) apiFor(id string) (*apiClient, error) {
 		if c.State != stateConnected {
 			return nil, errors.New("this connection is disconnected")
 		}
-		if err := m.policy.allowed(c.Origin, c.Legacy); err != nil {
+		if err := m.policy.allowed(c.Origin); err != nil {
 			return nil, err
 		}
 		key := clientKey{id, c.Origin}
@@ -235,7 +235,7 @@ func (m *manager) upsert(c connection, token string) (connection, error) {
 	if token == "" {
 		return connection{}, errors.New("the provider sent no token")
 	}
-	if err := m.policy.allowed(c.Origin, false); err != nil {
+	if err := m.policy.allowed(c.Origin); err != nil {
 		return connection{}, err
 	}
 	m.mu.Lock()
@@ -254,7 +254,7 @@ func (m *manager) upsert(c connection, token string) (connection, error) {
 	c.State = stateConnected
 	if idx >= 0 {
 		old := m.cfg.Connections[idx]
-		c.Compute, c.Paused, c.Legacy, c.Added = old.Compute, old.Paused, old.Legacy, old.Added
+		c.Compute, c.Paused, c.Added = old.Compute, old.Paused, old.Added
 		c.ID = old.ID
 		m.cfg.Connections[idx] = c
 	} else {
@@ -391,7 +391,7 @@ func (m *manager) disconnect(id string) (notice string, err error) {
 	if !ok {
 		return "", errors.New("no such connection")
 	}
-	if c.State == stateConnected && m.policy.allowed(c.Origin, c.Legacy) == nil {
+	if c.State == stateConnected && m.policy.allowed(c.Origin) == nil {
 		if a, aerr := m.apiFor(id); aerr == nil {
 			req, _ := http.NewRequest(http.MethodDelete, a.server+"/api/v2/share/connection", nil)
 			a.auth(req)

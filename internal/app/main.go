@@ -26,10 +26,9 @@ import (
 var pageDaemon atomic.Pointer[daemon]
 
 const (
-	textReady        = "LendSpare is ready"
-	textReadyHint    = "Connect from the website where you use LendSpare."
-	daemonVersion    = "0.0.5"
-	envDeprecatedFmt = "%s is no longer used: LendSpare has no default server and takes no token from the environment. Connect from the website where you use LendSpare, or run `lendspare connect`."
+	textReady     = "LendSpare is ready"
+	textReadyHint = "Connect from the website where you use LendSpare."
+	daemonVersion = "0.0.5"
 )
 
 func pageStatus() map[string]any {
@@ -92,16 +91,6 @@ type config struct {
 	noTray bool
 }
 
-// envFirst reads the first variable that is set: LENDSPARE_* wins over the deprecated MESH_*.
-func envFirst(names ...string) string {
-	for _, n := range names {
-		if v := os.Getenv(n); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // startupLink is a lendspare:// link this process was started with and no running instance could
 // take (LendSpare was not running yet).
 var startupLink string
@@ -126,15 +115,9 @@ func Main() {
 	} else if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		os.Exit(runSubcommand(args[0], args[1:]))
 	}
-	for _, v := range []string{"MESH_SERVER", "MESH_TOKEN"} {
-		if os.Getenv(v) != "" {
-			fmt.Fprintf(os.Stderr, envDeprecatedFmt+"\n", v)
-		}
-	}
-
 	cfg := config{}
 	var showVersion bool
-	flag.StringVar(&cfg.image, "image", envFirst("LENDSPARE_IMAGE", "MESH_IMAGE"), "ComfyUI image to run (default: the one a connected provider names)")
+	flag.StringVar(&cfg.image, "image", os.Getenv("LENDSPARE_IMAGE"), "ComfyUI image to run (default: the one a connected provider names)")
 	flag.StringVar(&cfg.comfyURL, "comfy-url", "", "drive your own ComfyUI at this URL instead of the curated container")
 	flag.StringVar(&cfg.containerName, "container", "lendspare-comfy", "container name for the curated ComfyUI")
 	flag.IntVar(&cfg.comfyPort, "comfy-port", 8188, "host port mapped to the curated ComfyUI")
@@ -152,7 +135,7 @@ func Main() {
 	flag.StringVar(&cfg.comfyNetwork, "comfy-network", "isolated", "isolated: the curated ComfyUI reaches neither the internet nor your LAN; bridge: the container engine's default network")
 	flag.BoolVar(&cfg.settings, "settings", false, "open the settings page (shared folders, connections, activity)")
 	flag.StringVar(&cfg.workDir, "work-dir", "", "per-job directories (default: system temp)")
-	flag.StringVar(&cfg.docker, "docker", envFirst("LENDSPARE_ENGINE", "MESH_ENGINE"), "container CLI: auto (docker, then podman), docker, podman, or a path")
+	flag.StringVar(&cfg.docker, "docker", os.Getenv("LENDSPARE_ENGINE"), "container CLI: auto (docker, then podman), docker, podman, or a path")
 	flag.BoolVar(&cfg.proxyMode, "egress-proxy", false, "internal: run as the allow-list egress proxy")
 	flag.StringVar(&cfg.proxyListen, "listen", ":3128", "internal: egress proxy listen address")
 	flag.StringVar(&cfg.proxyAllow, "allow", "", "internal: comma-separated hosts the egress proxy lets through")
@@ -166,10 +149,6 @@ func Main() {
 	flag.BoolVar(&cfg.unsafeAutoAllowSites, unsafeAutoAllowFlag, false, "DANGEROUS, automated testing only: allow every site that asks for a shared folder, without asking you (needs --no-tray on a double-click build; command line only)")
 	flag.BoolVar(&showVersion, "version", false, "print the version and exit")
 	flag.Var(devFlag{&cfg.devOrigins}, "dev-origin", "development only: also allow this provider origin, e.g. http://localhost:8080 (repeatable)")
-	for _, gone := range []string{"server", "token", "pair", "forget"} {
-		name := gone
-		flag.Var(removedFlag(name), name, "removed")
-	}
 	flag.Parse()
 	if cfg.docker == "" {
 		cfg.docker = "auto"
@@ -230,22 +209,6 @@ func Main() {
 	d.openStartupLink()
 	d.run()
 }
-
-// removedFlag is a flag of the previous program that no longer exists; using it explains why.
-type removedFlag string
-
-func (r removedFlag) String() string { return "" }
-func (r removedFlag) Set(string) error {
-	switch r {
-	case "forget":
-		fmt.Fprintln(os.Stderr, "--forget is gone: use `lendspare connections` and `lendspare disconnect <id>`.")
-	default:
-		fmt.Fprintf(os.Stderr, "--%s is gone: LendSpare has no default server and no pairing on start. Connect from the website where you use LendSpare, or run `lendspare connect`.\n", string(r))
-	}
-	os.Exit(2)
-	return nil
-}
-func (r removedFlag) IsBoolFlag() bool { return r == "pair" || r == "forget" }
 
 type daemon struct {
 	cfg        config
