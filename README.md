@@ -139,22 +139,6 @@ says why. A running job finishes, and shared folders are not affected.
 - `lendspare disconnect`, or *Disconnect* on the page, tells the provider and deletes that token. If the provider
   revokes you, the connection shows as disconnected and only its worker stops.
 
-## Automated testing: `--unsafe-auto-allow-sites`
-
-**Dangerous. Do not use it on a computer with folders that matter.** `lendspare --no-tray --unsafe-auto-allow-sites`
-answers "may this site reach this shared folder?" with *Allow*, without asking anybody: a site that has no access yet
-and reaches a folder through one of your connections gets in, with write access where the folder is writable. A site
-you gave less to keeps it, and asking for more is put to you as usual. It exists so that tests need no person at the
-screen.
-
-It is a command-line flag only: no setting, environment variable, link or website can switch it on. The tray and the
-Microsoft Store app refuse it. LendSpare logs a warning at start and a line for every site it lets in, and
-`lendspare status` and the settings page show that it is on. Connecting to a provider still needs your confirmation,
-folders still have to be granted to a connection, an earlier *Deny* stands, and the question about replacing a file is
-still asked (folders set to *Ask me*). The permissions it gives are ordinary ones: they are listed under *Sites allowed
-in*, **stay after you restart without the flag**, and you remove them there or with `lendspare sites revoke <key>`.
-While the flag is on, a removed site that asks again is allowed again.
-
 ## Upgrading from the mesh-daemon
 
 On first start LendSpare copies the old program's files into its own directory and migrates them once: the old
@@ -177,8 +161,7 @@ SIGN_CMD="signtool ..." make dist   # or any other signing command, run before t
 make msix                    # Microsoft Store package in dist/ (scripts/pack-msix.sh, packaging/msix)
 ```
 
-Code layout: `cmd/lendspare` is the entry point, `internal/` holds the packages (see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). Standard library only; no third-party module. Docker:
+Standard library only; no third-party module. Docker:
 `docker compose up -d`, then `docker compose exec lendspare /lendspare connect`.
 
 ## Environment variables
@@ -187,6 +170,3 @@ Code layout: `cmd/lendspare` is the entry point, `internal/` holds the packages 
 `MESH_ENGINE` and `MESH_SELF_IMAGE` are still read as fallbacks and are **deprecated**. `MESH_SERVER` and
 `MESH_TOKEN` (and the `--server`, `--token`, `--pair`, `--forget` flags) are gone: LendSpare has no default server and
 takes no token from the environment; it prints a message saying so.
-
-The protocol with providers is in [docs/PROTOCOL.md](docs/PROTOCOL.md); the code layout in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
