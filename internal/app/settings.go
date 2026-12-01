@@ -263,8 +263,13 @@ func (s *settingsServer) stateJSON() map[string]any {
 	snap := s.files.store.snapshot()
 	shares := []map[string]any{}
 	for _, sh := range snap.Shares {
-		shares = append(shares, map[string]any{"config": sh, "state": shareState(sh.Path), "used": s.files.usage.used(sh),
-			"writeRisk": riskyForWriting(sh.Path), "network": isNetworkVolume(sh.Path)})
+		state := shareState(sh.Path)
+		entry := map[string]any{"config": sh, "state": state, "used": s.files.usage.used(sh),
+			"writeRisk": riskyForWriting(sh.Path), "network": isNetworkVolume(sh.Path)}
+		if space := lowDisk(sh, state); space != nil {
+			entry["lowDisk"] = space
+		}
+		shares = append(shares, entry)
 	}
 	sort.Slice(snap.Sites, func(i, j int) bool { return snap.Sites[i].Added.Before(snap.Sites[j].Added) })
 	out := map[string]any{

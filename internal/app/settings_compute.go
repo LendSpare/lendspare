@@ -42,6 +42,12 @@ func computeAPI(method, path string, body map[string]any) (any, bool, error) {
 		temp, _ := body["maxTempC"].(float64)
 		load, _ := body["busyLoadPct"].(float64)
 		return map[string]any{"ok": true}, true, d.setLimits(computeLimits{MaxTempC: int(temp), BusyLoadPct: int(load)})
+	case "POST /api/compute/hours":
+		d := pageDaemon.Load()
+		if d == nil {
+			return nil, true, errNoCompute
+		}
+		return map[string]any{"ok": true}, true, d.setHours(strField(body, "from"), strField(body, "until"))
 	case "POST /api/compute/gpus":
 		d := pageDaemon.Load()
 		if d == nil {

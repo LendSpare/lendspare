@@ -92,6 +92,9 @@ type filesService struct {
 	usage    *usageTracker
 	provider func(conn string) string // host of a connection, for the activity log
 	seen     sync.Map                 // request id -> time, against a replayed request
+	awake    *keepAwake               // no idle sleep during a transfer; nil does nothing
+
+	unsafeAutoAllow bool // --unsafe-auto-allow-sites (unsafe_allow.go)
 }
 
 const requestMaxAge = 10 * time.Minute
@@ -225,6 +228,7 @@ func (fsv *filesService) serve(conn string, t filesTransport, keys *sessionKeys,
 		}
 		return okJSON(map[string]any{"entry": entryOf(rel, fi)}), true, nil
 	case "read":
+		defer fsv.awake.hold()()
 		if req.Dest != nil {
 			log.Printf("[files] %s reads %s/%s into its folder %q (quota %s, %s used)", siteLabel(req.Site.Name, keys.sitePub),
 				share.Name, rel, req.Dest.Folder, humanSize(req.Dest.Quota), humanSize(req.Dest.Used))
@@ -255,6 +259,7 @@ func (fsv *filesService) serve(conn string, t filesTransport, keys *sessionKeys,
 		fsv.usage.adjust(share, -size)
 		return okJSON(map[string]any{"deleted": rel}), true, nil
 	default: // write
+		defer fsv.awake.hold()()
 		return nil, true, fsv.write(t, keys, root, share, site, rel, req, from)
 	}
 }
@@ -269,6 +274,13 @@ func (fsv *filesService) authorise(site string, sitePub []byte, req *opRequest, 
 	}
 	if fsv.store.denied(site, share.Name) {
 		return refuse("denied", "the person at this computer did not allow this site")
+	}
+	// Only a site with no access yet: what a person narrowed to reading stays that way.
+	if fsv.unsafeAutoAllow && have == "" {
+		if share.Writable {
+			needs = accessWrite
+		}
+		return fsv.autoAllow(site, fingerprint(sitePub), req.Site.Name, share.Name, needs)
 	}
 	q := fsv.asker.askApproval(approvalQuestion{SiteKey: site, Fingerprint: fingerprint(sitePub), SiteName: req.Site.Name,
 		Share: share.Name, Mode: needs, From: from})
