@@ -109,9 +109,10 @@ func (d *daemon) setLastYield(text string) {
 	d.gpuMu.Unlock()
 }
 
-// computeState is the settings page's view of the card and the guard, from the last sample:
-// the page's refresh never runs nvidia-smi itself.
+// computeState is the settings page's view of the cards and the guard. nvidia-smi runs only when
+// the last look is old: the compute loop looks only while some connection may compute.
 func (d *daemon) computeState() map[string]any {
+	d.gpuChoice()
 	d.gpuMu.Lock()
 	defer d.gpuMu.Unlock()
 	lim := d.mgr.computeLimits()

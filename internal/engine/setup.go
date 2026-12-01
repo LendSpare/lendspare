@@ -107,7 +107,7 @@ func gpuInContainers(p Prober, s Setup) string {
 		// Docker Desktop's WSL 2 engine hands NVIDIA cards to --gpus with the Windows driver alone.
 		return "ok"
 	case s.Engine == "docker":
-		if out, err := p.Output("docker", "info", "--format", "{{json .Runtimes}}"); err == nil && strings.Contains(out, "nvidia") {
+		if dockerHandsOverGPU(p) {
 			return "ok"
 		}
 		return "missing"
@@ -128,6 +128,20 @@ func gpuInContainers(p Prober, s Setup) string {
 		}
 		return "missing"
 	}
+}
+
+// dockerHandsOverGPU: --gpus needs no "nvidia" runtime in Docker. The toolkit's hook on PATH,
+// or its CDI devices (Docker 28+), serve it too.
+func dockerHandsOverGPU(p Prober) bool {
+	if _, err := p.LookPath("nvidia-container-runtime-hook"); err == nil {
+		return true
+	}
+	for format, mark := range map[string]string{"{{json .Runtimes}}": `"nvidia"`, "{{json .DiscoveredDevices}}": "nvidia.com/gpu"} {
+		if out, err := p.Output("docker", "info", "--format", format); err == nil && strings.Contains(out, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 // distro names the package manager family from /etc/os-release (ID, then ID_LIKE).

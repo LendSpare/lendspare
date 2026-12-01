@@ -116,3 +116,22 @@ func TestSwitchingOffTheJobsCardHandsItBack(t *testing.T) {
 		t.Fatalf("card switched off: %v", y)
 	}
 }
+
+// With no connection the compute loop never samples; the page and `lendspare gpus` must still
+// list the cards, so their owner can switch one off before offering anything.
+func TestCardsAreListedBeforeAnyConnection(t *testing.T) {
+	d := newDaemon(config{foreignBusyMB: 800}, newTestManager(t))
+	looks := 0
+	d.sampleCards = func() ([]engine.Card, bool) {
+		looks++
+		return []engine.Card{card(0, "GPU-a", "RTX 3060", 0, 40), card(1, "GPU-b", "RTX 3060", 0, 40)}, true
+	}
+	for range 3 {
+		if s := d.computeState(); s["hasGPU"] != true || len(s["cards"].([]map[string]any)) != 2 {
+			t.Fatalf("state %v", s)
+		}
+	}
+	if looks != 1 {
+		t.Fatalf("nvidia-smi ran %d times for one refresh window", looks)
+	}
+}
