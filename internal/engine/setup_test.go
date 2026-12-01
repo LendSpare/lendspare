@@ -124,3 +124,18 @@ func TestDistroFamilies(t *testing.T) {
 		}
 	}
 }
+
+// Docker Engine 29 with the toolkit installed lists only runc, yet --gpus works.
+func TestDiagnoseDockerWithoutTheNvidiaRuntimeStillPassesTheCard(t *testing.T) {
+	ok := map[string]string{smi: "NVIDIA GeForce RTX 3060, 580.196.11\n", dockerVersion: "29.10.1",
+		"docker info --format {{json .Runtimes}}": `{"io.containerd.runc.v2":{},"runc":{}}`}
+	for name, p := range map[string]Prober{
+		"hook": fakeProber("linux", []string{"docker", "nvidia-container-runtime-hook"}, ok, nil),
+		"cdi": fakeProber("linux", []string{"docker"}, map[string]string{smi: ok[smi], dockerVersion: "29.10.1",
+			"docker info --format {{json .DiscoveredDevices}}": `[{"Source":"cdi","ID":"nvidia.com/gpu=all"}]`}, nil),
+	} {
+		if s := Diagnose(p); s.GPUInContainers != "ok" {
+			t.Fatalf("%s: got %+v", name, s)
+		}
+	}
+}

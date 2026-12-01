@@ -47,6 +47,7 @@ pre.cmd { position: relative; background: var(--bg); border: 1px solid var(--lin
 pre.cmd button { position: absolute; top: 5px; right: 5px; padding: 2px 8px; font-size: 12px; }
 .checks { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; align-items: baseline; margin-top: 8px; }
 .meter { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 6px; font-size: 14px; }
+.gpu-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-top: 8px; } .gpu-card.off { opacity: .6; }
 details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; } details.fix summary { cursor: pointer; font-weight: 600; }
 </style>
 </head>
@@ -507,14 +508,32 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     $('c-why').textContent = c.lastYield ? 'Last handed back: ' + c.lastYield : '';
     $('c-pause').textContent = c.paused ? 'Resume computing' : 'Pause computing';
     $('c-pause').className = c.paused ? 'primary' : '';
-    var g = c.gpu;
-    $('c-gpu').innerHTML = !c.hasGPU ? '<p class="small muted">No NVIDIA graphics card seen: jobs that need one are not taken, the rest run on the processor.</p>'
-      : '<div class="meter"><span>Load <b>' + (g.utilPct >= 0 ? g.utilPct + ' %' : 'n/a') + '</b></span>'
-        + '<span>Memory <b>' + (g.memUsedMB >= 0 ? (g.memUsedMB / 1024).toFixed(1) + ' / ' + (g.memTotalMB / 1024).toFixed(1) + ' GB' : 'n/a') + '</b></span>'
-        + '<span>Temperature <b>' + (g.tempC >= 0 ? g.tempC + ' °C' : 'n/a') + '</b></span>'
-        + '<span>' + (c.throttling ? '<span class="chip bad">Slowing itself down (heat or power)</span>' : g.reasonsKnown ? '<span class="chip ok">Not throttled</span>' : '<span class="chip">Throttling not reported</span>') + '</span></div>';
+    $('c-gpu').innerHTML = gpuCards(c);
     if (!limitsSaved) { $('c-temp').value = c.maxTempC; $('c-load').value = c.busyLoadPct; limitsSaved = limitsValues(); }
   }
+  // One switch per NVIDIA card, one card or several: a card switched off is never handed to a
+  // job, and LendSpare does not watch it - it is yours alone.
+  function gpuCards(c) {
+    var cards = c.cards || [];
+    if (!c.hasGPU || !cards.length) return '<p class="small muted">No NVIDIA graphics card seen: jobs that need one are not taken, the rest run on the processor.</p>';
+    var h = '<p class="small muted" style="margin-bottom: 0;">Graphics cards LendSpare may use. Switch off a card to keep it for yourself: jobs never get it, and your use of it does not pause LendSpare.</p>';
+    cards.forEach(function (g) {
+      h += '<div class="gpu-card' + (g.allowed ? '' : ' off') + '"><label class="check"><input type="checkbox" data-gpu="' + esc(g.uuid) + '"' + (g.allowed ? ' checked' : '') + '> <b>' + esc(g.name || 'NVIDIA card') + '</b> <span class="small muted">GPU ' + esc(String(g.index)) + '</span></label>'
+        + '<div class="meter"><span>Load <b>' + (g.utilPct >= 0 ? g.utilPct + ' %' : 'n/a') + '</b></span>'
+        + '<span>Memory <b>' + (g.memUsedMB >= 0 ? (g.memUsedMB / 1024).toFixed(1) + ' / ' + (g.memTotalMB / 1024).toFixed(1) + ' GB' : 'n/a') + '</b></span>'
+        + '<span>Temperature <b>' + (g.tempC >= 0 ? g.tempC + ' °C' : 'n/a') + '</b></span>'
+        + '<span>' + (g.throttling ? '<span class="chip bad">Slowing itself down (heat or power)</span>' : g.reasonsKnown ? '<span class="chip ok">Not throttled</span>' : '<span class="chip">Throttling not reported</span>') + '</span></div></div>';
+    });
+    if (!cards.some(function (g) { return g.allowed; })) h += '<p class="small" style="color: var(--warn);">No card is switched on: jobs that need one are not taken, the rest run on the processor.</p>';
+    return h;
+  }
+  $('c-gpu').addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t.hasAttribute('data-gpu')) return;
+    api('POST', '/api/compute/gpus', {uuid: t.getAttribute('data-gpu'), enabled: t.checked})
+      .then(function () { flash(t.checked ? 'LendSpare may use this card.' : 'This card is yours alone now. A job running on it is handed back.'); load(); })
+      .catch(function (e) { flash(e.message, true); load(); });
+  });
   function limitsValues() { return $('c-temp').value + '|' + $('c-load').value; }
   ['c-temp', 'c-load'].forEach(function (id) { $(id).addEventListener('input', function () { $('c-limits-save').hidden = limitsValues() === limitsSaved; }); });
   $('c-limits-save').onclick = function () {

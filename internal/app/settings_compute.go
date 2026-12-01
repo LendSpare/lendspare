@@ -42,6 +42,13 @@ func computeAPI(method, path string, body map[string]any) (any, bool, error) {
 		temp, _ := body["maxTempC"].(float64)
 		load, _ := body["busyLoadPct"].(float64)
 		return map[string]any{"ok": true}, true, d.setLimits(computeLimits{MaxTempC: int(temp), BusyLoadPct: int(load)})
+	case "POST /api/compute/gpus":
+		d := pageDaemon.Load()
+		if d == nil {
+			return nil, true, errNoCompute
+		}
+		uuid, _ := body["uuid"].(string)
+		return map[string]any{"ok": true}, true, d.setGPUAllowed(uuid, boolField(body, "enabled"))
 	}
 	return nil, false, nil
 }
@@ -50,10 +57,14 @@ func computeAPI(method, path string, body map[string]any) (any, bool, error) {
 // the only real proof that the engine passes the card through.
 func testGPUInContainer() map[string]any {
 	bin := engine.Resolve("auto")
+	var uuids []string
 	if d := pageDaemon.Load(); d != nil {
 		bin = d.cfg.docker
+		if allowed, u := d.gpuChoice(); len(allowed) > 0 {
+			uuids = u
+		}
 	}
-	args := append([]string{"run", "--rm"}, engine.GPUArgs(bin)...)
+	args := append([]string{"run", "--rm"}, engine.GPUArgs(bin, uuids)...)
 	args = append(args, gpuTestImage, "nvidia-smi", "-L")
 	out, err := proc.Command(bin, args...).CombinedOutput()
 	text := strings.TrimSpace(string(out))

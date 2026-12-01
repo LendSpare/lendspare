@@ -45,13 +45,31 @@ func isPodman(bin string) bool {
 	return strings.HasPrefix(base, "podman")
 }
 
-// GPUArgs is how a container is handed the GPU: Docker's --gpus, or the CDI device that
-// nvidia-container-toolkit registers for Podman (`nvidia-ctk cdi generate`).
-func GPUArgs(bin string) []string {
+// GPUArgs is how a container is handed the cards in uuids (nil: all of them): Docker's
+// --gpus, or the CDI devices that nvidia-container-toolkit registers for Podman
+// (`nvidia-ctk cdi generate` names each card by index and by UUID).
+func GPUArgs(bin string, uuids []string) []string {
 	if isPodman(bin) {
-		return []string{"--device", "nvidia.com/gpu=all"}
+		if uuids == nil {
+			return []string{"--device", "nvidia.com/gpu=all"}
+		}
+		var args []string
+		for _, u := range uuids {
+			args = append(args, "--device", "nvidia.com/gpu="+u)
+		}
+		return args
 	}
-	return []string{"--gpus", "all"}
+	switch len(uuids) {
+	case 0:
+		if uuids == nil {
+			return []string{"--gpus", "all"}
+		}
+		return nil
+	case 1:
+		return []string{"--gpus", "device=" + uuids[0]}
+	}
+	// --gpus reads its value as CSV: a list of devices goes in quotes.
+	return []string{"--gpus", `"device=` + strings.Join(uuids, ",") + `"`}
 }
 
 // MountOpt appends the options a bind mount needs on this engine. Podman on an SELinux

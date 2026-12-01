@@ -34,12 +34,55 @@ A device can be connected to several providers at once. Each connection has its 
 all of them are always listed. Removing or pausing one never touches another.
 
 ```
-lendspare                      run (tray on a desktop)
+lendspare                      run (tray on a desktop, the console on a server)
 lendspare connect [--provider <host>] [--code XXXX-XXXX]
 lendspare connections          list connections (never prints a token)
 lendspare disconnect <id>      ask the provider to end it, then delete its token
 lendspare --settings           open the settings page
+lendspare help                 every command
 lendspare --version
+```
+
+### A server without a screen
+
+Everything the settings page does has a command. They ask the LendSpare that is running, through the same
+loopback page and its token (in the private `settings-url` file), so run them as the same user:
+
+```
+lendspare status                       computing, cards, connections, folders, firewall
+lendspare compute <connection id> on   offer computing to a connection (off after connect)
+lendspare pause | resume               a running job is handed back unbilled
+lendspare gpus                         the NVIDIA cards; [x] = LendSpare may use it
+lendspare gpus off 1                   keep card 1 for yourself (number or UUID; `all`)
+lendspare limits --max-temp 80 --busy-load 30
+lendspare folders add /srv/backups [name]
+lendspare folders grant <name> <connection id>
+lendspare folders set <name> write=on delete=off
+lendspare questions                    sites waiting for your approval
+lendspare answer <id> allow|deny
+lendspare setup [--test-gpu]           Docker/Podman and the card, with the commands to fix them
+lendspare settings                     the page's address, and the SSH tunnel to open it from a desktop
+```
+
+To keep it running, a systemd user service (no root; `loginctl enable-linger` keeps it up while you are logged out):
+
+```
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/lendspare.service <<'EOF'
+[Unit]
+Description=LendSpare
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/lendspare --no-tray
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now lendspare
+sudo loginctl enable-linger $USER
 ```
 
 ## Folders
@@ -63,6 +106,10 @@ at once, unpaid, to another computer. It also steps aside by itself while the ca
 default) or throttling itself, and while you use the card. **Setup for computing** on the same page checks the
 container engine, the NVIDIA driver and whether containers get the card (a real test run), and for each gap shows the
 commands to run and where, for your system.
+
+On a computer with several NVIDIA cards, each has its own switch (settings page, or `lendspare gpus`). A card switched
+off is never handed to a job and is not watched: playing on it does not pause LendSpare. With every card on, jobs get
+all of them, as before.
 
 ## Security model
 

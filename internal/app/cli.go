@@ -6,15 +6,24 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
 
 // The command line: `lendspare connect`, `lendspare connections`, `lendspare disconnect <id>`. They work
 // on the same files as a running LendSpare (which notices the change), and `connect` asks for the
-// same local confirmation as the settings page does.
+// same local confirmation as the settings page does. The rest (status, pause, gpus, folders, ...)
+// ask the running LendSpare: cli_local.go.
 
 func runSubcommand(name string, args []string) int {
+	if name == "help" {
+		printHelp(os.Stdout)
+		return 0
+	}
+	if _, ok := localCommands[name]; ok {
+		return runLocalCommand(name, args)
+	}
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	var cfg config
 	fs.Var(devFlag{&cfg.devOrigins}, "dev-origin", "development only: also allow this provider origin (repeatable)")
@@ -30,7 +39,7 @@ func runSubcommand(name string, args []string) int {
 		return 0
 	case "connect", "connections", "disconnect":
 	default:
-		fmt.Fprintf(os.Stderr, "lendspare: unknown command %q (connect, connections, disconnect, or none to run)\n", name)
+		fmt.Fprintf(os.Stderr, "lendspare: unknown command %q - `lendspare help` lists them\n", name)
 		return 2
 	}
 	a, err := openApp(cfg)
@@ -174,4 +183,44 @@ func waitForDevice(a *app, id string, w io.Writer) error {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+func runLocalCommand(name string, args []string) int {
+	var err error
+	if name == "setup" {
+		err = cliSetup(args, os.Stdout)
+	} else {
+		var api *localAPI
+		if api, err = openLocalAPI(); err == nil {
+			err = runLocal(name, args, api, os.Stdout)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "lendspare:", err)
+		return 1
+	}
+	return 0
+}
+
+var remoteCommands = [][2]string{
+	{"connect", "connect to a provider"},
+	{"connections", "list the connections"},
+	{"disconnect", "`disconnect <id>`: remove one"},
+}
+
+func printHelp(w io.Writer) {
+	fmt.Fprintf(w, "LendSpare %s\n\n  lendspare                 run (the tray icon on a desktop, the console on a server)\n", daemonVersion)
+	fmt.Fprintln(w, "  lendspare --settings      open the settings page")
+	for _, c := range remoteCommands {
+		fmt.Fprintf(w, "  lendspare %-15s %s\n", c[0], c[1])
+	}
+	names := make([]string, 0, len(localCommands))
+	for n := range localCommands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(w, "  lendspare %-15s %s\n", n, localCommands[n])
+	}
+	fmt.Fprintln(w, "\nAll but connect, connections, disconnect and setup ask the LendSpare that is running.")
 }

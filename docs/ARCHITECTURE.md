@@ -73,6 +73,23 @@ above: the container is killed and `submit` carries `yield` (`owner_paused`, `ow
 re-queues the job without counting the attempt, and nobody is charged. LLM and ComfyUI jobs are short and run to
 their end; a pause takes effect before the next one. The limits are saved in `config.json` (`compute`).
 
+### Which graphics cards; the command line
+
+`engine.ReadCards` reads every NVIDIA card in one nvidia-smi query (index, UUID, load, memory, temperature, name last
+since it may hold a comma) and the throttle bitmask per index. The owner's choice is kept as the cards switched off,
+by UUID (`computeLimits.OffGPUs`), so a card added later is offered like the others and an empty list means "all".
+`gpuChoice()` turns it into the UUIDs for `engine.GPUArgs` (`--gpus all` while nothing is off, `--gpus device=<uuid>`
+or `"device=<a>,<b>"`, Podman's CDI `nvidia.com/gpu=<uuid>`) and for `GPUState`, which then counts foreign memory
+(`gpu_uuid`) and free memory only on those cards. The guard sees `engine.Combine` of the chosen cards: the hottest,
+the busiest, memory summed; a card switched off is neither used nor watched. Switching off a card a job runs on hands
+the job back (`yieldPaused`); ComfyUI restarts on the cards left. Providers are told the chosen cards' names.
+
+The commands besides connect/connections/disconnect (`cli_local.go`) are a client of the running instance's settings
+API: the URL and token from the `0600` `settings-url` file, the same path `handOffLink` uses. They can do what the
+page can and nothing more; `setup` alone runs without an instance (`engine.Diagnose`, and on Linux the commands the
+page would show). `lendspare settings` prints the SSH tunnel that opens the page from a desktop: the page answers only
+to `127.0.0.1:<its port>`, so the tunnel keeps the port.
+
 ### A firewall that blocks the program; the tray icon
 
 Every client to a provider or a mailbox goes through `firewallTransport` (`firewall.go`). A dial the system refuses

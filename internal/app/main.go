@@ -260,6 +260,11 @@ type daemon struct {
 	lastOwnWork time.Time // our last GPU job ended
 	lastYield   string    // why the last job was handed back, for the settings page
 	nextSample  time.Time
+	cards       []engine.Card // the last look at every NVIDIA card
+	cardsAt     time.Time
+	jobGPUs     string                       // gpuKey of the cards the running job was handed
+	comfyGPUs   string                       // gpuKey of the cards ComfyUI was started with
+	sampleCards func() ([]engine.Card, bool) // test hook; nil is nvidia-smi
 
 	// test hook: replaces the GPU and engine probing with a fixed list of kinds, and the job runner.
 	kindsHook func() []string
@@ -383,7 +388,8 @@ func (d *daemon) step() {
 	} else {
 		if d.cfg.gpuGate {
 			var foreign int
-			foreign, free = engine.GPUState(d.cfg.docker, d.cfg.containerName)
+			_, uuids := d.gpuChoice()
+			foreign, free = engine.GPUState(d.cfg.docker, uuids, d.cfg.containerName)
 			busy, hot = d.observeGPUIdle(foreign)
 		}
 		if busy {
@@ -474,7 +480,14 @@ func (d *daemon) availableKinds(busy bool, free int) []string {
 				running = false
 			}
 			idleFor := time.Since(d.lastBusy)
-			if !busy && !running && idleFor >= time.Duration(d.cfg.idleGraceSec)*time.Second && (free < 0 || free >= d.cfg.minFreeMB) {
+			allowed, uuids := d.gpuChoice()
+			if running && d.comfyGPUs != gpuKey(uuids) {
+				log.Printf("[lendspare] the cards LendSpare may use changed - restarting ComfyUI")
+				d.stopComfyContainer()
+				running = false
+			}
+			hasCards := len(allowed) > 0 || !d.seesCards() // ComfyUI needs a card, when the machine has any
+			if hasCards && !busy && !running && idleFor >= time.Duration(d.cfg.idleGraceSec)*time.Second && (free < 0 || free >= d.cfg.minFreeMB) {
 				d.startComfyContainer()
 			}
 		}
@@ -633,7 +646,8 @@ func (d *daemon) capsFor(c connection) (caps map[string]any, ok bool) {
 		caps["kinds"] = filterKinds(d.possibleKinds(), d.cfg.kinds)
 		caps["containers"] = engine.Available(d.cfg.docker)
 		caps["egressProxy"] = engine.EgressProxyAvailable(d.cfg.docker)
-		caps["gpu"] = engine.GPUName()
+		allowed, _ := d.gpuChoice()
+		caps["gpu"] = gpuLabel(allowed)
 		if d.llm != nil {
 			caps["llm"] = d.llm.models
 		}

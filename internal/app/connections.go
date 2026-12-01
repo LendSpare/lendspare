@@ -300,10 +300,31 @@ func (m *manager) computeLimits() computeLimits {
 	return m.cfg.Compute
 }
 
+// setComputeLimits saves the temperature and load limits; the card choice stays.
 func (m *manager) setComputeLimits(l computeLimits) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	l.OffGPUs = m.cfg.Compute.OffGPUs
 	m.cfg.Compute = l
+	return m.saveLocked()
+}
+
+func (m *manager) setGPUAllowed(uuid string, on bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	off := []string{}
+	for _, u := range m.cfg.Compute.OffGPUs {
+		if !strings.EqualFold(u, uuid) {
+			off = append(off, u)
+		}
+	}
+	if !on {
+		off = append(off, uuid)
+	}
+	if len(off) == 0 {
+		off = nil
+	}
+	m.cfg.Compute.OffGPUs = off
 	return m.saveLocked()
 }
 
