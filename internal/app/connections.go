@@ -300,12 +300,19 @@ func (m *manager) computeLimits() computeLimits {
 	return m.cfg.Compute
 }
 
-// setComputeLimits saves the temperature and load limits; the card choice stays.
+// setComputeLimits saves the temperature and load limits; the card choice and hours stay.
 func (m *manager) setComputeLimits(l computeLimits) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	l.OffGPUs = m.cfg.Compute.OffGPUs
+	l.OffGPUs, l.From, l.Until = m.cfg.Compute.OffGPUs, m.cfg.Compute.From, m.cfg.Compute.Until
 	m.cfg.Compute = l
+	return m.saveLocked()
+}
+
+func (m *manager) setComputeHours(from, until string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cfg.Compute.From, m.cfg.Compute.Until = from, until
 	return m.saveLocked()
 }
 

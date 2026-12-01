@@ -39,6 +39,9 @@ func pageStatus() map[string]any {
 		out["status"], out["jobs"], out["paused"] = text, jobs, d.st.isPaused()
 		out["compute"] = d.computeState()
 	}
+	if appInst != nil && appInst.files != nil && appInst.files.unsafeAutoAllow {
+		out["unsafeAutoAllowSites"] = true
+	}
 	out["firewall"] = firewall.hosts()
 	if visible, known := trayIconVisible(); known {
 		out["trayIcon"] = map[string]any{"visible": visible}
@@ -82,6 +85,8 @@ type config struct {
 	relayDir  string
 	relayCert string
 	relayKey  string
+
+	unsafeAutoAllowSites bool // command line only, for automated testing (unsafe_allow.go)
 
 	tray   bool // run as a tray icon (the default on a Windows double-click)
 	noTray bool
@@ -158,6 +163,7 @@ func Main() {
 	flag.StringVar(&cfg.relayKey, "relay-key", "", "relay: TLS key file")
 	flag.BoolVar(&cfg.tray, "tray", false, "run as a tray icon")
 	flag.BoolVar(&cfg.noTray, "no-tray", false, "run in the console even on a double-click")
+	flag.BoolVar(&cfg.unsafeAutoAllowSites, unsafeAutoAllowFlag, false, "DANGEROUS, automated testing only: allow every site that asks for a shared folder, without asking you (needs --no-tray on a double-click build; command line only)")
 	flag.BoolVar(&showVersion, "version", false, "print the version and exit")
 	flag.Var(devFlag{&cfg.devOrigins}, "dev-origin", "development only: also allow this provider origin, e.g. http://localhost:8080 (repeatable)")
 	for _, gone := range []string{"server", "token", "pair", "forget"} {
@@ -185,12 +191,21 @@ func Main() {
 		cfg.workDir = os.TempDir()
 	}
 
+	if cfg.unsafeAutoAllowSites {
+		if err := refuseUnsafeAutoAllow(isPackaged(), wantTray(&cfg)); err != nil {
+			attachConsole()
+			log.Fatalf("lendspare: %v", err)
+		}
+	}
 	if cfg.settings && openRunningSettings() {
 		return // the running instance's page is open
 	}
 	a, err := openApp(cfg)
 	if err != nil {
 		log.Fatalf("lendspare: %v", err)
+	}
+	if a.files != nil {
+		a.files.unsafeAutoAllow = cfg.unsafeAutoAllowSites
 	}
 	// Shared folders and the settings page work from the first start, with no account.
 	settingsURL, err := startSettings(a, pageStatus)
@@ -206,6 +221,9 @@ func Main() {
 		return
 	}
 	attachConsole()
+	if cfg.unsafeAutoAllowSites {
+		log.Print(unsafeAutoAllowWarning)
+	}
 	cfg.docker = engine.Resolve(cfg.docker)
 	log.Printf("[lendspare] container engine: %s", cfg.docker)
 	d := newDaemon(cfg, a.mgr)
@@ -368,6 +386,14 @@ func (d *daemon) step() {
 		} else {
 			d.st.set(levelIdle, "Connected - computing is off")
 		}
+		d.sleep()
+		return
+	}
+	if lim := d.mgr.computeLimits(); !lim.openAt(time.Now()) {
+		if d.comfyOwned && d.comfyContainerRunning() {
+			d.stopComfyContainer()
+		}
+		d.st.set(levelPaused, "Outside your computing hours ("+lim.hoursText()+") - no jobs until then")
 		d.sleep()
 		return
 	}

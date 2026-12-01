@@ -18,7 +18,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 [hidden] { display: none !important; } /* .row and friends set display, which beats the browser's own [hidden] */
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .between { justify-content: space-between; }
-input[type=text], input[type=number], select, textarea { font: inherit; color: inherit; background: var(--bg);
+input[type=text], input[type=number], input[type=time], select, textarea { font: inherit; color: inherit; background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
 input[type=text] { min-width: 0; } textarea { width: 100%; min-height: 70px; }
 button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px;
@@ -62,6 +62,12 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
       <label class="check" style="justify-content: flex-end; margin-top: 4px;" id="autostart-row"><input type="checkbox" id="autostart"> Start when I log in</label>
       <a href="#" class="small" id="autostart-managed" hidden>Start when I log in: Windows Settings</a></div>
   </div>
+
+  <section id="unsafe-box" hidden style="border-color: var(--bad);">
+    <h2 style="color: var(--bad);">Unsafe test mode: sites are allowed in without asking you</h2>
+    <p>LendSpare was started with <span class="mono">--unsafe-auto-allow-sites</span>. Every site that asks for a shared folder through one of your connections is allowed at once.
+      It is meant for automated testing: restart LendSpare without this option to be asked again. Sites it allowed stay under <b>Sites allowed in</b> until you remove them.</p>
+  </section>
 
   <section id="firewall-box" hidden style="border-color: var(--bad);">
     <h2>A firewall is blocking LendSpare</h2>
@@ -120,6 +126,12 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
       <label class="field">Between jobs, other programs' load that means you are using the card (%)<input type="number" id="c-load" min="5" max="95" style="width: 110px;"></label>
       <button id="c-limits-save" class="primary" hidden>Save</button>
     </div>
+    <div class="row" style="margin-top: 10px;">
+      <label class="check"><input type="checkbox" id="c-hours-on"> Compute only between</label>
+      <input type="time" id="c-from" aria-label="Computing hours start"> <span>and</span> <input type="time" id="c-until" aria-label="Computing hours end">
+      <button id="c-hours-save" class="primary" hidden>Save</button>
+    </div>
+    <p class="muted small">This computer's time; the hours may cross midnight. Outside them no job is taken. A running job finishes, and shared folders are not affected.</p>
   </section>
 
   <section>
@@ -273,7 +285,8 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     }).join('') + '</div>';
   }
   function opt(v, label, cur) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + label + '</option>'; }
-  function stateChip(s) { var t = stateText[s.state] || ['warn', s.state]; if (!s.config.enabled) t = ['', 'Not shared']; return '<span class="chip ' + t[0] + '">' + t[1] + '</span>'; }
+  function stateChip(s) { var t = stateText[s.state] || ['warn', s.state]; if (!s.config.enabled) t = ['', 'Not shared']; return '<span class="chip ' + t[0] + '">' + t[1] + '</span>'
+    + (s.lowDisk ? ' <span class="chip warn">Low disk space: ' + size(s.lowDisk.free) + ' free of ' + size(s.lowDisk.total) + '</span>' : ''); }
 
   function renderQuestions() {
     var qs = state.questions || [];
@@ -358,6 +371,7 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     $('status').textContent = (state.status || 'Running') + ' - version ' + state.version;
     $('mycode').textContent = state.fingerprint || '';
     renderPending(); renderConnections(); renderQuestions(); renderShares(); renderSites(); renderActivity(); renderCompute(); renderFirewall(); renderTray();
+    $('unsafe-box').hidden = !state.unsafeAutoAllowSites;
     if (!render.once) {
       render.once = true;
       $('direct-on').checked = !!state.direct.enabled; $('direct-port').value = state.direct.port || 47321;
@@ -470,7 +484,7 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
   $('trust-save').onclick = function () { api('POST', '/api/pipeline-trust', {digests: $('trust').value}).then(function () { saved.trust = $('trust').value; dirtyForms(); flash('Saved.'); }).catch(function (e) { flash(e.message, true); }); };
 
   // --- Computing: live state, pause, limits; setup with the commands to run -----------------
-  var limitsSaved = '';
+  var limitsSaved = '', hoursSaved = null;
   // Windows 11 says whether the icon is shown; Windows 10 does not, so ask until the person says it is.
   function renderTray() {
     var trayOk = false; try { trayOk = localStorage.getItem('lendspareTrayOk') === '1'; } catch (e) {}
@@ -503,13 +517,20 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     var c = state.compute;
     $('compute').hidden = !c;
     if (!c) return;
-    var chip = c.paused ? ['warn', 'Paused'] : c.ownerBusy ? ['warn', 'You are using the graphics card'] : c.hot ? ['bad', 'Card too hot'] : ['ok', 'On'];
+    var chip = c.paused ? ['warn', 'Paused'] : c.outsideHours ? ['warn', 'Outside computing hours'] : c.ownerBusy ? ['warn', 'You are using the graphics card'] : c.hot ? ['bad', 'Card too hot'] : ['ok', 'On'];
     $('c-state').className = 'chip ' + chip[0]; $('c-state').textContent = chip[1];
-    $('c-why').textContent = c.lastYield ? 'Last handed back: ' + c.lastYield : '';
+    var why = c.outsideHours && !c.paused ? ['Jobs are taken only between ' + c.hoursFrom + ' and ' + c.hoursUntil + '.'] : [];
+    if (c.lastYield) why.push('Last handed back: ' + c.lastYield);
+    $('c-why').textContent = why.join(' ');
     $('c-pause').textContent = c.paused ? 'Resume computing' : 'Pause computing';
     $('c-pause').className = c.paused ? 'primary' : '';
     $('c-gpu').innerHTML = gpuCards(c);
     if (!limitsSaved) { $('c-temp').value = c.maxTempC; $('c-load').value = c.busyLoadPct; limitsSaved = limitsValues(); }
+    // Filled again only while nothing is being edited, so a change from the command line shows.
+    if (hoursSaved === null || hoursValues() === hoursSaved) {
+      $('c-hours-on').checked = !!c.hoursFrom; $('c-from').value = c.hoursFrom || '22:00'; $('c-until').value = c.hoursUntil || '07:00';
+      hoursSaved = hoursValues();
+    }
   }
   // One switch per NVIDIA card, one card or several: a card switched off is never handed to a
   // job, and LendSpare does not watch it - it is yours alone.
@@ -539,6 +560,13 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
   $('c-limits-save').onclick = function () {
     api('POST', '/api/compute/limits', {maxTempC: +$('c-temp').value, busyLoadPct: +$('c-load').value})
       .then(function () { limitsSaved = limitsValues(); $('c-limits-save').hidden = true; flash('Saved.'); }).catch(function (e) { flash(e.message, true); });
+  };
+  function hoursValues() { return [$('c-hours-on').checked, $('c-from').value, $('c-until').value].join('|'); }
+  ['c-hours-on', 'c-from', 'c-until'].forEach(function (id) { $(id).addEventListener('input', function () { $('c-hours-save').hidden = hoursValues() === hoursSaved; }); });
+  $('c-hours-save').onclick = function () {
+    var on = $('c-hours-on').checked, sent = hoursValues();
+    api('POST', '/api/compute/hours', {from: on ? $('c-from').value : '', until: on ? $('c-until').value : ''})
+      .then(function () { hoursSaved = sent; $('c-hours-save').hidden = true; flash('Saved.'); load(); }).catch(function (e) { flash(e.message, true); });
   };
   $('c-pause').onclick = function () {
     var to = !(state.compute && state.compute.paused);

@@ -121,6 +121,7 @@ func (d *daemon) computeState() map[string]any {
 		"hasGPU": d.hasGPU, "hot": d.hot, "ownerBusy": d.ownerBusy, "lastYield": d.lastYield,
 		"maxTempC": d.guard.maxTempC, "busyLoadPct": d.guard.busyLoadPct,
 		"limits": lim, "cards": d.cardsState(lim.OffGPUs),
+		"hoursFrom": lim.From, "hoursUntil": lim.Until, "outsideHours": !lim.openAt(time.Now()),
 	}
 	if d.hasGPU {
 		out["gpu"] = d.gpu

@@ -23,8 +23,8 @@ One Go module (`github.com/LendSpare/lendspare`), standard library only.
 | Connections | `connections.go` (`manager`: add/update/remove/pause, one `apiClient` per (connection, origin)), `origins.go` (allow-list), `api.go` (bearer client, same-origin redirects) |
 | Pairing | `connect.go` (provider description, intent / code / device-code flows, confirmation text, deep-link parsing) |
 | Front ends | `settings.go`, `settings_connections.go`, `settings_compute.go` (pause, limits, setup checks, GPU test), `settings.html` (loopback page), `tray_windows.go`, `tray_darwin.go|.m|.h`, `tray_menu.go` (shared by both trays), `dialog_*.go`, `autostart_*.go`, `link_*.go` (lendspare:// registration) |
-| Shared folders | `files_*.go` (store and grants, sealed protocol, relay, direct, mailbox, quota, activity) |
-| Compute | `comfy*.go`, `llm.go`, `container.go`, `curated_image.go`, `guard.go` + `guard_daemon.go` (heat, the owner's own use, handing a job back); engine, GPU samples (`engine/sample.go`), setup checks (`engine/setup.go`) and egress proxy in `internal/` |
+| Shared folders | `files_*.go` (store and grants, sealed protocol, relay, direct, mailbox, quota, activity), `diskspace*.go` (low-disk warning), `keepawake*.go` (no idle sleep during a transfer), `unsafe_allow.go` (test-only auto-allow) |
+| Compute | `comfy*.go`, `llm.go`, `container.go`, `curated_image.go`, `schedule.go` (computing hours), `guard.go` + `guard_daemon.go` (heat, the owner's own use, handing a job back); engine, GPU samples (`engine/sample.go`), setup checks (`engine/setup.go`) and egress proxy in `internal/` |
 
 ## One device, many connections
 
@@ -50,6 +50,10 @@ all connections, and a busy connection cannot starve another. `d.api` is the cli
 running; it is written only by this loop. A 401/403 on a claim, report or files poll marks only that connection
 disconnected (token deleted, record kept). File sessions are served concurrently (up to four) by a separate poller that
 walks the files-eligible connections.
+
+The owner's computing hours (`computeLimits.From`/`Until`, "HH:MM" local, may cross midnight) are checked in `step`
+before anything is probed or claimed, and an owned ComfyUI is stopped outside them. They are not part of `yieldFor`: a
+running job finishes. They are saved by their own call (`/api/compute/hours`), so saving the other limits keeps them.
 
 ### Stepping aside: pause, the owner's own use, heat
 
@@ -103,6 +107,22 @@ The tray icon is the logo (`trayicon.png`, the brand art at 32x32) with its "S" 
 (`trayicon.go`): green working or waiting for jobs, yellow paused, stepped aside or waiting for the person, red when
 it cannot work. Windows hides new tray icons; `trayIconVisible()` reads `HKCU\Control Panel\NotifyIconSettings`
 (`IsPromoted`) and the settings page asks the person to show it while it is hidden. A program may not promote itself.
+
+## Shared folders: sleep, disk space, unattended tests
+
+`serve` holds `keepAwake` around `read` and `write`, so relay, mailbox and direct transfers are all covered (including
+a write that waits for the person's answer about replacing a file). Holds are counted; the system is asked once and
+released `keepAwakeLinger` after the last one. Windows sets `ES_CONTINUOUS|ES_SYSTEM_REQUIRED` from one locked thread;
+macOS runs `caffeinate -i -w <pid>`; Linux runs `systemd-inhibit --what=idle ... cat`, which ends when our end of the
+pipe closes.
+
+`lowDisk` adds `lowDisk` to a share in `/api/state` only (never to capability reports), for enabled, writable, readable
+shares whose disk has under 5 GB or 5 % free for this user.
+
+`--unsafe-auto-allow-sites` acts at one point, in `authorise` after the Deny check, and only for a site with no access
+to the folder yet: it stores an ordinary grant (write where the folder is writable) and logs it. The switch lives in the process (`config`, `filesService`), is refused for the packaged app and the tray, and
+nothing saves it or sets it over the settings API. `askConflict` and pairing do not look at it. A settings-page
+*Restart* runs the same command line again, the flag included.
 
 ## Secrets
 

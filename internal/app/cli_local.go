@@ -25,7 +25,7 @@ var localCommands = map[string]string{
 	"pause":     "pause computing; a running job is handed back and nobody is charged",
 	"resume":    "resume computing",
 	"gpus":      "list the NVIDIA cards; `gpus on|off <number or UUID>...` chooses which LendSpare may use",
-	"limits":    "show the limits; `limits --max-temp 80 --busy-load 30` changes them",
+	"limits":    "show the limits; `limits --max-temp 80 --busy-load 30 --only-between 22:00-07:00` changes them (`--only-between off`)",
 	"compute":   "`compute <connection id> on|off`: offer this computer's computing to a connection",
 	"folders":   "list shared folders; `folders add <path> [name]`, `remove <name>`, `grant|revoke <name> <connection id>`, `set <name> write=on delete=off shared=on`",
 	"sites":     "list the sites allowed into folders; `sites revoke <key>`",
@@ -112,15 +112,20 @@ type cliState struct {
 	Version string `json:"version"`
 	Status  string `json:"status"`
 	Jobs    int    `json:"jobs"`
-	Compute *struct {
-		Paused      bool      `json:"paused"`
-		OwnerBusy   bool      `json:"ownerBusy"`
-		Hot         bool      `json:"hot"`
-		HasGPU      bool      `json:"hasGPU"`
-		LastYield   string    `json:"lastYield"`
-		MaxTempC    int       `json:"maxTempC"`
-		BusyLoadPct int       `json:"busyLoadPct"`
-		Cards       []cliCard `json:"cards"`
+	// UnsafeAutoAllowSites: the running LendSpare was started with --unsafe-auto-allow-sites.
+	UnsafeAutoAllowSites bool `json:"unsafeAutoAllowSites"`
+	Compute              *struct {
+		Paused       bool      `json:"paused"`
+		OwnerBusy    bool      `json:"ownerBusy"`
+		Hot          bool      `json:"hot"`
+		HasGPU       bool      `json:"hasGPU"`
+		LastYield    string    `json:"lastYield"`
+		MaxTempC     int       `json:"maxTempC"`
+		BusyLoadPct  int       `json:"busyLoadPct"`
+		HoursFrom    string    `json:"hoursFrom"`
+		HoursUntil   string    `json:"hoursUntil"`
+		OutsideHours bool      `json:"outsideHours"`
+		Cards        []cliCard `json:"cards"`
 	} `json:"compute"`
 	Firewall []struct {
 		Host  string    `json:"host"`
@@ -136,8 +141,9 @@ type cliState struct {
 		Reason  string   `json:"reason"`
 	} `json:"connections"`
 	Shares []struct {
-		Config shareConfig `json:"config"`
-		State  string      `json:"state"`
+		Config  shareConfig `json:"config"`
+		State   string      `json:"state"`
+		LowDisk *diskSpace  `json:"lowDisk"`
 	} `json:"shares"`
 	Sites     []siteGrant `json:"sites"`
 	Questions []question  `json:"questions"`
@@ -217,6 +223,9 @@ func runLocal(name string, args []string, api localCaller, w io.Writer) error {
 
 func printStatus(st *cliState, w io.Writer) {
 	fmt.Fprintf(w, "LendSpare %s: %s\n", st.Version, st.Status)
+	if st.UnsafeAutoAllowSites {
+		fmt.Fprintf(w, "! UNSAFE: started with --%s - sites are allowed into shared folders WITHOUT asking you\n", unsafeAutoAllowFlag)
+	}
 	for _, f := range st.Firewall {
 		fmt.Fprintf(w, "! Blocked by a firewall or antivirus since %s: %s - allow this program to connect out (HTTPS)\n", f.Since.Local().Format("15:04"), f.Host)
 	}
@@ -225,6 +234,8 @@ func printStatus(st *cliState, w io.Writer) {
 		switch {
 		case c.Paused:
 			state = "paused (`lendspare resume`)"
+		case c.OutsideHours:
+			state = "idle: outside your computing hours (only between " + c.HoursFrom + " and " + c.HoursUntil + ")"
 		case c.OwnerBusy:
 			state = "stepped aside: you are using the graphics card"
 		case c.Hot:
@@ -236,6 +247,7 @@ func printStatus(st *cliState, w io.Writer) {
 		}
 		printCards(c.Cards, c.HasGPU, w)
 		fmt.Fprintf(w, "Limits: no GPU work from %d °C; between jobs, other programs' load above %d %% is yours\n", c.MaxTempC, c.BusyLoadPct)
+		fmt.Fprintf(w, "Computing hours: %s\n", hoursLabel(c.HoursFrom, c.HoursUntil))
 	}
 	if len(st.Connections) == 0 {
 		fmt.Fprintln(w, "Connections: none (`lendspare connect`)")
@@ -258,6 +270,11 @@ func printStatus(st *cliState, w io.Writer) {
 	}
 	if len(st.Shares) > 0 {
 		fmt.Fprintf(w, "Folders: %d shared (`lendspare folders`)\n", len(st.Shares))
+	}
+	for _, s := range st.Shares {
+		if s.LowDisk != nil {
+			fmt.Fprintf(w, "! Low disk space for shared folder %s: %s\n", s.Config.Name, s.LowDisk.text())
+		}
 	}
 	if n := len(st.Questions); n > 0 {
 		fmt.Fprintf(w, "! %d question(s) waiting for you: `lendspare questions`\n", n)
@@ -326,13 +343,27 @@ func cliLimits(st *cliState, args []string, api localCaller, w io.Writer) error 
 	temp, load := st.Compute.MaxTempC, st.Compute.BusyLoadPct
 	if len(args) == 0 {
 		fmt.Fprintf(w, "No GPU work from %d °C (--max-temp); between jobs, other programs' load above %d %% means you are using the card (--busy-load).\n", temp, load)
+		fmt.Fprintf(w, "Computing hours: %s (--only-between HH:MM-HH:MM, or off).\n", hoursLabel(st.Compute.HoursFrom, st.Compute.HoursUntil))
 		return nil
 	}
+	var setCard bool
+	var hours map[string]any
 	for i := 0; i < len(args); i++ {
 		name, val, ok := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
 		if !ok && i+1 < len(args) {
 			i++
 			val = args[i]
+		}
+		if name == "only-between" {
+			from, until, found := strings.Cut(val, "-")
+			if val != "off" && (!found || from == "" || until == "") {
+				return errors.New("--only-between: HH:MM-HH:MM, or off")
+			}
+			hours = map[string]any{"from": from, "until": until}
+			if val == "off" {
+				hours = map[string]any{"from": "", "until": ""}
+			}
+			continue
 		}
 		n, err := strconv.Atoi(val)
 		if err != nil {
@@ -344,14 +375,31 @@ func cliLimits(st *cliState, args []string, api localCaller, w io.Writer) error 
 		case "busy-load":
 			load = n
 		default:
-			return errors.New("usage: lendspare limits [--max-temp 50..95] [--busy-load 5..95]")
+			return errors.New("usage: lendspare limits [--max-temp 50..95] [--busy-load 5..95] [--only-between HH:MM-HH:MM|off]")
 		}
+		setCard = true
 	}
-	if err := api.post("/api/compute/limits", map[string]any{"maxTempC": temp, "busyLoadPct": load}, nil); err != nil {
-		return err
+	if setCard {
+		if err := api.post("/api/compute/limits", map[string]any{"maxTempC": temp, "busyLoadPct": load}, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "Saved: no GPU work from %d °C; other programs' load above %d %% is yours.\n", temp, load)
 	}
-	fmt.Fprintf(w, "Saved: no GPU work from %d °C; other programs' load above %d %% is yours.\n", temp, load)
+	if hours != nil {
+		if err := api.post("/api/compute/hours", hours, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "Saved: computing hours: %s. A running job finishes; shared folders are not affected.\n",
+			hoursLabel(fmt.Sprint(hours["from"]), fmt.Sprint(hours["until"])))
+	}
 	return nil
+}
+
+func hoursLabel(from, until string) string {
+	if from == "" && until == "" {
+		return "any time"
+	}
+	return "only between " + from + " and " + until + " (this computer's time)"
 }
 
 func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error {
@@ -363,6 +411,9 @@ func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error
 		for _, s := range st.Shares {
 			c := s.Config
 			fmt.Fprintf(w, "%s  %s  shared=%s write=%s delete=%s  %s\n", c.Name, c.Path, onOff(c.Enabled), onOff(c.Writable), onOff(c.AllowDelete), s.State)
+			if s.LowDisk != nil {
+				fmt.Fprintf(w, "    ! low disk space: %s\n", s.LowDisk.text())
+			}
 			if len(c.Connections) == 0 {
 				fmt.Fprintln(w, "    granted to no connection yet: `lendspare folders grant "+c.Name+" <connection id>`")
 			} else {

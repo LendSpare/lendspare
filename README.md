@@ -55,6 +55,7 @@ lendspare pause | resume               a running job is handed back unbilled
 lendspare gpus                         the NVIDIA cards; [x] = LendSpare may use it
 lendspare gpus off 1                   keep card 1 for yourself (number or UUID; `all`)
 lendspare limits --max-temp 80 --busy-load 30
+lendspare limits --only-between 22:00-07:00   computing hours; `--only-between off` for any time
 lendspare folders add /srv/backups [name]
 lendspare folders grant <name> <connection id>
 lendspare folders set <name> write=on delete=off
@@ -93,6 +94,15 @@ key fingerprint, before it can read; writing, deleting and replacing are separat
 inside the folder (`os.Root`): `..`, absolute paths and links pointing out are refused. Everything a site did is in
 the activity list.
 
+When the disk holding a writable shared folder has less than 5 GB or less than 5 % free, the settings page,
+`lendspare status` and `lendspare folders` say so.
+
+While a file is being read from or written to a shared folder, LendSpare asks the system not to go to idle sleep, and
+lets go about 30 seconds after the last transfer (Windows power request; macOS `caffeinate -i`; Linux
+`systemd-inhibit`, where present; whether a Linux desktop's own suspend timer honours it depends on the desktop). The
+screen may still switch off, and you can still put the computer to sleep. **A computer that is already asleep cannot
+be reached**: LendSpare does not wake it, so set your power settings accordingly if sites must reach it at any time.
+
 ## Compute
 
 A connection with the `compute:offer` scope can run work on this computer only when you switch computing on for that
@@ -111,6 +121,10 @@ On a computer with several NVIDIA cards, each has its own switch (settings page,
 off is never handed to a job and is not watched: playing on it does not pause LendSpare. With every card on, jobs get
 all of them, as before.
 
+**Computing hours** (settings page, or `lendspare limits --only-between 22:00-07:00`): jobs are taken only between the
+two times, in this computer's local time; the hours may cross midnight. Outside them no job is taken and the status
+says why. A running job finishes, and shared folders are not affected.
+
 ## Security model
 
 - A token is issued only to the device that proved possession of its key, after you confirmed on the device.
@@ -124,6 +138,22 @@ all of them, as before.
 - Folder permissions and site keys live only on this computer; the provider cannot add a folder or let a site in.
 - `lendspare disconnect`, or *Disconnect* on the page, tells the provider and deletes that token. If the provider
   revokes you, the connection shows as disconnected and only its worker stops.
+
+## Automated testing: `--unsafe-auto-allow-sites`
+
+**Dangerous. Do not use it on a computer with folders that matter.** `lendspare --no-tray --unsafe-auto-allow-sites`
+answers "may this site reach this shared folder?" with *Allow*, without asking anybody: a site that has no access yet
+and reaches a folder through one of your connections gets in, with write access where the folder is writable. A site
+you gave less to keeps it, and asking for more is put to you as usual. It exists so that tests need no person at the
+screen.
+
+It is a command-line flag only: no setting, environment variable, link or website can switch it on. The tray and the
+Microsoft Store app refuse it. LendSpare logs a warning at start and a line for every site it lets in, and
+`lendspare status` and the settings page show that it is on. Connecting to a provider still needs your confirmation,
+folders still have to be granted to a connection, an earlier *Deny* stands, and the question about replacing a file is
+still asked (folders set to *Ask me*). The permissions it gives are ordinary ones: they are listed under *Sites allowed
+in*, **stay after you restart without the flag**, and you remove them there or with `lendspare sites revoke <key>`.
+While the flag is on, a removed site that asks again is allowed again.
 
 ## Upgrading from the mesh-daemon
 

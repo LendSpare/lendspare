@@ -32,7 +32,7 @@ func sharedFiles() (*filesService, error) {
 		activity := newActivityLog(activityPath())
 		activity.notify = notifyDesktop
 		filesSvc = &filesService{store: store, key: key, asker: newAsker(store, desktopDialog), activity: activity,
-			usage: newUsageTracker()}
+			usage: newUsageTracker(), awake: newKeepAwake()}
 	})
 	if filesErr != nil {
 		log.Printf("[files] shared folders are off: %v", filesErr)
