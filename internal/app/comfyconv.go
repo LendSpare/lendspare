@@ -401,8 +401,9 @@ func (d *daemon) convertPending() {
 // --- input images of a typed job ----------------------------------------------------
 
 // uploadInputs fetches each input image through its signed link and uploads it to the
-// local ComfyUI, returning placeholder -> the name ComfyUI stored it under.
-func (d *daemon) uploadInputs(inputs []jobInput) (map[string]string, error) {
+// local ComfyUI, returning placeholder -> the name ComfyUI stored it under. Each stored file
+// is recorded in left, also when a later input fails.
+func (d *daemon) uploadInputs(inputs []jobInput, left *comfyJobFiles) (map[string]string, error) {
 	names := map[string]string{}
 	for _, in := range inputs {
 		var buf bytes.Buffer
@@ -413,6 +414,7 @@ func (d *daemon) uploadInputs(inputs []jobInput) (map[string]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		left.add("input", "", stored)
 		names[fmt.Sprintf("{{input:%s}}", in.Name)] = stored
 	}
 	return names, nil
