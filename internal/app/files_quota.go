@@ -102,8 +102,9 @@ func fits(quota, used, incoming, replacing int64) bool {
 }
 
 func quotaRefusal(quota, used int64) *opError {
-	return &opError{Code: "quota_exceeded", Message: "this would go over the shared folder's quota (" + humanSize(quota) +
-		", " + humanSize(used) + " used)", Extra: map[string]any{"quota": quota, "used": used}}
+	e := refuseT("quota_exceeded", "activity.quotaExceeded", "quota", humanSize(quota), "used", humanSize(used))
+	e.Extra = map[string]any{"quota": quota, "used": used}
+	return e
 }
 
 // isDiskFull: the disk itself is full. Said as such, without figures.

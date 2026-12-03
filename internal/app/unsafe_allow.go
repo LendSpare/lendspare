@@ -3,6 +3,8 @@ package app
 import (
 	"errors"
 	"log"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // --unsafe-auto-allow-sites, for automated testing: the computer answers its own "may this
@@ -32,7 +34,7 @@ func refuseUnsafeAutoAllow(packaged, tray bool) error {
 // listed under "Sites allowed in", revocable, and still there without the flag.
 func (fsv *filesService) autoAllow(site, fingerprint, siteName, share, mode string) error {
 	if err := fsv.store.grant(site, fingerprint, siteName, share, mode); err != nil {
-		return refuse("not_saved", "the permission could not be saved")
+		return refuse("not_saved", i18n.T("status.error.permissionNotSaved"))
 	}
 	// The name is the site's own claim: quoted, so it cannot forge log lines.
 	log.Printf("[UNSAFE] --%s: allowed site %q (code %s) %s access to the shared folder %q without asking",

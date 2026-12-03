@@ -3,11 +3,14 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // "Start at Login": a per-user launchd agent (no admin rights, survives reboots and does
@@ -99,7 +102,7 @@ func setAutostart(on bool) error {
 	}
 	path := installSelf()
 	if path == "" {
-		return fmt.Errorf("cannot find this program's path")
+		return errors.New(i18n.T("status.error.noProgramPath"))
 	}
 	if err := os.MkdirAll(filepath.Dir(launchAgentPath()), 0o755); err != nil {
 		return err

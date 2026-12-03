@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // What this computer shares and with whom (docs/features/29-computer-files.md). This file is
@@ -165,14 +167,14 @@ func cleanShareName(name string) string {
 func (st *filesStore) addShare(path, name string) (shareConfig, error) {
 	abs, err := filepath.Abs(strings.TrimSpace(path))
 	if err != nil || strings.TrimSpace(path) == "" {
-		return shareConfig{}, errors.New("give the full path of a folder")
+		return shareConfig{}, errT("folders.giveFullPath")
 	}
 	abs = filepath.Clean(abs)
 	if reason := forbiddenShare(abs); reason != "" {
 		return shareConfig{}, errors.New(reason)
 	}
 	if fi, err := os.Stat(abs); err == nil && !fi.IsDir() {
-		return shareConfig{}, errors.New("that is a file - share the folder it is in")
+		return shareConfig{}, errT("folders.isFile")
 	}
 	if name = cleanShareName(name); name == "" {
 		name = cleanShareName(filepath.Base(abs))
@@ -185,7 +187,7 @@ func (st *filesStore) addShare(path, name string) (shareConfig, error) {
 	for i, s := range st.s.Shares {
 		if samePath(s.Path, abs) {
 			if s.Enabled {
-				return shareConfig{}, fmt.Errorf("this folder is already shared as %q", s.Name)
+				return shareConfig{}, errT("folders.alreadyShared", "name", strconv.Quote(s.Name))
 			}
 			// Unticked "Shared" is how a folder stops being shared (the page has no remove
 			// button); choosing it again ticks it back, with the settings it had.
@@ -228,7 +230,7 @@ func (st *filesStore) updateShare(name string, upd shareConfig) (shareConfig, er
 		if !strings.EqualFold(newName, s.Name) {
 			for _, o := range st.s.Shares {
 				if strings.EqualFold(o.Name, newName) {
-					return shareConfig{}, fmt.Errorf("another folder is already called %q", newName)
+					return shareConfig{}, errT("folders.nameTaken", "name", strconv.Quote(newName))
 				}
 			}
 			for gi := range st.s.Sites {
@@ -256,7 +258,7 @@ func (st *filesStore) updateShare(name string, upd shareConfig) (shareConfig, er
 		st.s.Shares[i] = upd
 		return upd, st.changed()
 	}
-	return shareConfig{}, errors.New("no such shared folder")
+	return shareConfig{}, errT("folders.noSuchShare")
 }
 
 func (st *filesStore) removeShare(name string) error {
@@ -271,7 +273,7 @@ func (st *filesStore) removeShare(name string) error {
 			return st.changed()
 		}
 	}
-	return errors.New("no such shared folder")
+	return errT("folders.noSuchShare")
 }
 
 // --- sites -------------------------------------------------------------------------------
@@ -342,7 +344,7 @@ func (st *filesStore) setSiteAccess(siteKey, share, mode string) error {
 		}
 		return st.changed()
 	}
-	return errors.New("no such site")
+	return errT("sites.noSuchSite")
 }
 
 func (st *filesStore) revokeSite(siteKey string) error {
@@ -354,7 +356,7 @@ func (st *filesStore) revokeSite(siteKey string) error {
 			return st.changed()
 		}
 	}
-	return errors.New("no such site")
+	return errT("sites.noSuchSite")
 }
 
 // deny remembers a Deny for a day, so a site (or a server pretending to be one) cannot make
@@ -462,7 +464,7 @@ func within(p, dir string) bool {
 func forbiddenShare(abs string) string {
 	cfg := configDir()
 	if within(abs, cfg) || within(cfg, abs) {
-		return "this folder holds (or is inside) this program's own settings, its token and its key - it cannot be shared"
+		return i18n.T("folders.forbiddenOwn")
 	}
 	return ""
 }
@@ -473,10 +475,10 @@ func riskyForWriting(abs string) string {
 	home, _ := os.UserHomeDir()
 	vol := filepath.VolumeName(abs)
 	if abs == vol+string(filepath.Separator) || abs == "/" {
-		return "a whole disk cannot be shared for writing - share a folder in it"
+		return i18n.T("folders.riskyDisk")
 	}
 	if home != "" && samePath(abs, home) {
-		return "your whole home folder cannot be shared for writing - share a folder in it"
+		return i18n.T("folders.riskyHome")
 	}
 	risky := []string{}
 	switch runtime.GOOS {
@@ -492,7 +494,7 @@ func riskyForWriting(abs string) string {
 	}
 	for _, r := range risky {
 		if r != "" && (within(abs, r) || within(r, abs)) {
-			return "this folder holds programs or settings that run by themselves - it can be shared for reading only"
+			return i18n.T("folders.riskyPrograms")
 		}
 	}
 	return ""
@@ -532,7 +534,7 @@ func (st *filesStore) setGrant(name, conn string, on bool) error {
 		st.s.Shares[i].Connections = kept
 		return st.changed()
 	}
-	return errors.New("no such shared folder")
+	return errT("folders.noSuchShare")
 }
 
 // forgetConnection drops a removed connection from every folder's grants.

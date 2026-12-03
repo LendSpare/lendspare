@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // Questions for the person at this computer (docs/features/29-computer-files.md): may a new
@@ -128,22 +130,20 @@ func (a *asker) askApproval(q approvalQuestion) approvalQuestion {
 }
 
 func approvalText(q approvalQuestion) (string, string, string) {
-	verb := "read"
+	titleKey, bodyKey := "sites.askReadTitle", "sites.askReadBody"
 	if q.Mode == accessWrite {
-		verb = "read and write"
+		titleKey, bodyKey = "sites.askWriteTitle", "sites.askWriteBody"
 	}
 	name := q.SiteName
 	if strings.TrimSpace(name) == "" {
-		name = "(no name)"
+		name = i18n.T("sites.noName")
 	}
 	via := ""
 	if q.From.SharedAccount != "" {
-		via = "\nAccount: " + q.From.SharedAccount + " (you shared this computer with it)"
+		via = "\n" + i18n.T("sites.askAccount", "account", q.From.SharedAccount)
 	}
-	return fmt.Sprintf("Allow a site to %s \"%s\"?", verb, q.Share),
-		fmt.Sprintf("A site asks to %s the shared folder \"%s\" on this computer.\n\nIt calls itself: %s%s\nIts code: %s\n\n"+
-			"Compare this code with the one on the site's aMount page - only the code proves which site this is. "+
-			"If you did not expect this, deny it.", verb, q.Share, name, via, q.Fingerprint), "approval"
+	return i18n.T(titleKey, "share", q.Share),
+		i18n.T(bodyKey, "share", q.Share, "name", name, "via", via, "code", q.Fingerprint), "approval"
 }
 
 // askConflict waits for the person (up to timeout) and returns their answer; no answer keeps
@@ -179,10 +179,9 @@ func (a *asker) askConflict(q conflictQuestion, timeout time.Duration) string {
 
 func conflictText(q conflictQuestion) (string, string, string) {
 	when := func(t int64) string { return time.Unix(t, 0).Format("2006-01-02 15:04") }
-	return fmt.Sprintf("Replace a file in \"%s\"?", q.Share),
-		fmt.Sprintf("%s (code %s) sends a newer \"%s\".\n\nOn this computer: %s, %s\nIncoming: %s, %s\n\n"+
-			"Replace it with the incoming one?", nonEmpty(q.SiteName, "A site"), q.Fingerprint, q.Path,
-			humanSize(q.ExistingSize), when(q.ExistingMtime), humanSize(q.IncomingSize), when(q.IncomingMtime)), "conflict"
+	return i18n.T("sites.replaceTitle", "share", q.Share),
+		i18n.T("sites.replaceBody", "site", nonEmpty(q.SiteName, i18n.T("sites.aSiteCap")), "code", q.Fingerprint, "path", q.Path,
+			"oldSize", humanSize(q.ExistingSize), "oldTime", when(q.ExistingMtime), "newSize", humanSize(q.IncomingSize), "newTime", when(q.IncomingMtime)), "conflict"
 }
 
 func nonEmpty(s, def string) string {

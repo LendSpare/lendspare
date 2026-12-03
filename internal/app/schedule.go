@@ -1,6 +1,10 @@
 package app
 
-import "time"
+import (
+	"time"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
+)
 
 // The owner's computing hours: jobs are taken only between From and Until, local time. Only
 // claiming is gated - a running job finishes, and shared folders do not care.
@@ -37,7 +41,7 @@ func (l computeLimits) openAt(t time.Time) bool {
 }
 
 func (l computeLimits) hoursText() string {
-	return "only between " + l.From + " and " + l.Until
+	return i18n.T("hours.between", "from", l.From, "until", l.Until)
 }
 
 // setHours saves the computing hours; two empty strings mean any time.
@@ -46,7 +50,7 @@ func (d *daemon) setHours(from, until string) error {
 		a, ok1 := parseClock(from)
 		b, ok2 := parseClock(until)
 		if !ok1 || !ok2 || a == b {
-			return errBadLimit("computing hours: two different times as HH:MM")
+			return errBadLimit(i18n.T("hours.badTimes"))
 		}
 		from, until = clockText(a), clockText(b)
 	}

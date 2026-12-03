@@ -4,7 +4,6 @@ package app
 
 import (
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/LendSpare/lendspare/internal/engine"
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // The Windows front end: a tray icon instead of a console. Double-click the program and it
@@ -57,7 +57,7 @@ func runTray(cfg config) {
 	}
 	logToFile()
 	a := &trayApp{cfg: cfg, st: newStatus(), icons: map[level]uintptr{}, shown: -1}
-	a.st.set(levelIdle, "Starting")
+	a.st.set(levelIdle, i18n.T("status.starting"))
 	// Failures of shared-folder transfers come up as a balloon from the tray icon.
 	desktopNotify = func(title, text string) { a.balloon(title, text) }
 	go a.backend()
@@ -144,7 +144,7 @@ func (a *trayApp) notify(action uintptr) {
 	nid := notifyIconData{hwnd: a.hwnd, id: 1, flags: nifMsg | nifIcon | nifTip, callbackMessage: wmTray,
 		icon: a.icons[lvl]}
 	nid.size = uint32(unsafe.Sizeof(nid))
-	fillUTF16(nid.tip[:], "LendSpare - "+text)
+	fillUTF16(nid.tip[:], i18n.T("tray.tooltip", "status", text))
 	pShellNotifyIcon.Call(action, uintptr(unsafe.Pointer(&nid)))
 }
 
@@ -157,8 +157,7 @@ func (a *trayApp) firstRunTip() {
 		return
 	}
 	_ = os.WriteFile(marker, []byte("1"), 0o600)
-	a.balloon("LendSpare is running",
-		"Its icon is hidden by the clock (the ^ arrow). Keep it visible: drag it onto the taskbar, or Settings > Personalization > Taskbar > Other system tray icons > LendSpare: On.")
+	a.balloon(i18n.T("notify.firstRun.title"), i18n.T("notify.firstRun.text"))
 }
 
 func (a *trayApp) balloon(title, text string) {
@@ -189,30 +188,30 @@ func (a *trayApp) showMenu() {
 	}
 	add(mfString|mfGrayed, idStatus, text)
 	if jobs > 0 {
-		add(mfString|mfGrayed, 0, fmt.Sprintf("Jobs done this session: %d", jobs))
+		add(mfString|mfGrayed, 0, i18n.T("tray.jobsDone", "n", jobs))
 	}
 	pAppendMenu.Call(menu, mfSeparator, 0, 0)
 	conns := trayConnections()
 	if len(conns) == 0 {
-		add(mfString|mfGrayed, 0, "Connect from the website where you use LendSpare.")
+		add(mfString|mfGrayed, 0, i18n.T("status.readyHint"))
 	}
 	for i, c := range conns {
 		add(mfString|mfGrayed, 0, c.label)
 		if c.canPause {
-			verb := "Pause "
+			item := i18n.T("tray.pauseConnection", "name", truncate(c.label, 40))
 			if c.paused {
-				verb = "Resume "
+				item = i18n.T("tray.resumeConnection", "name", truncate(c.label, 40))
 			}
-			add(mfString, uintptr(idConnBase+i), verb+truncate(c.label, 40))
+			add(mfString, uintptr(idConnBase+i), item)
 		}
 	}
 	if len(conns) > 0 {
 		pAppendMenu.Call(menu, mfSeparator, 0, 0)
 	}
 	if a.st.isPaused() {
-		add(mfString, idPause, "Resume sharing")
+		add(mfString, idPause, i18n.T("tray.resumeSharing"))
 	} else {
-		add(mfString, idPause, "Pause sharing")
+		add(mfString, idPause, i18n.T("tray.pauseSharing"))
 	}
 	add(mfString, idShares, sharesMenuLabel())
 	flags := uintptr(mfString)
@@ -220,13 +219,13 @@ func (a *trayApp) showMenu() {
 		flags |= mfChecked
 	}
 	if isPackaged() {
-		add(flags, idAutostart, "Start with Windows...") // opens Windows' Startup apps page
+		add(flags, idAutostart, i18n.T("tray.startWithWindowsPage")) // opens Windows' Startup apps page
 	} else {
-		add(flags, idAutostart, "Start with Windows")
+		add(flags, idAutostart, i18n.T("tray.startWithWindows"))
 	}
 	pAppendMenu.Call(menu, mfSeparator, 0, 0)
-	add(mfString, idLog, "Show the log")
-	add(mfString, idQuit, "Quit")
+	add(mfString, idLog, i18n.T("tray.showLog"))
+	add(mfString, idQuit, i18n.T("tray.quit"))
 
 	var pt point
 	pGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -242,7 +241,7 @@ func (a *trayApp) handle(cmd int) {
 	case idPause:
 		a.st.setPaused(!a.st.isPaused())
 		if !a.st.isPaused() {
-			a.st.set(levelIdle, "Resuming")
+			a.st.set(levelIdle, i18n.T("status.resuming"))
 		}
 	case idShares:
 		openSettingsPage()

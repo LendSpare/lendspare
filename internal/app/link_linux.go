@@ -3,10 +3,12 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/proc"
 )
 
@@ -27,7 +29,7 @@ func desktopFilePath() string {
 func registerLink() error {
 	exe := installSelf()
 	if exe == "" {
-		return fmt.Errorf("cannot find this program's path")
+		return errors.New(i18n.T("status.error.noProgramPath"))
 	}
 	content := fmt.Sprintf("[Desktop Entry]\nType=Application\nName=LendSpare\nExec=%q %%u\nNoDisplay=true\nTerminal=false\nMimeType=x-scheme-handler/lendspare;\n", exe)
 	if err := os.MkdirAll(filepath.Dir(desktopFilePath()), 0o755); err != nil {

@@ -3,7 +3,6 @@
 package app
 
 import (
-	"errors"
 	"os/exec"
 	"strings"
 
@@ -14,7 +13,7 @@ import (
 // and a pasted path are the way (a headless Ubuntu server has no dialog to show).
 func pickFolder() (string, error) {
 	if !hasDesktop() {
-		return "", errors.New("no desktop here - use the folder browser or paste the path")
+		return "", errT("folders.noDesktop")
 	}
 	for _, try := range [][]string{
 		{"zenity", "--file-selection", "--directory", "--title=Choose a folder to share"},
@@ -29,7 +28,7 @@ func pickFolder() (string, error) {
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	return "", errors.New("no folder dialog installed (zenity or kdialog) - use the folder browser or paste the path")
+	return "", errT("folders.noDialog")
 }
 
 func openPrivacySettings(string) error { return nil }

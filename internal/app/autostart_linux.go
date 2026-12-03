@@ -3,11 +3,13 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/proc"
 )
 
@@ -87,7 +89,7 @@ func setAutostart(on bool) error {
 	}
 	path := installSelf()
 	if path == "" {
-		return fmt.Errorf("cannot find this program's path")
+		return errors.New(i18n.T("status.error.noProgramPath"))
 	}
 	if err := os.MkdirAll(filepath.Dir(unitPath()), 0o755); err != nil {
 		return err

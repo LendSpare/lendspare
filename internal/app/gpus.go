@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/LendSpare/lendspare/internal/engine"
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // The owner chooses which NVIDIA cards LendSpare may use (settings page, `lendspare gpus`).
@@ -111,7 +112,7 @@ func gpuKey(uuids []string) string {
 // off is handed back (yieldFor), ComfyUI restarts on the cards left.
 func (d *daemon) setGPUAllowed(uuid string, on bool) error {
 	if uuid == "" {
-		return errBadLimit("which card")
+		return errBadLimit(i18n.T("gpus.badCard"))
 	}
 	return d.mgr.setGPUAllowed(uuid, on)
 }

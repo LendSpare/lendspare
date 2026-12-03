@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // Everything a site did with the shared folders, kept on this computer: the settings page
@@ -93,14 +95,11 @@ func (a *activityLog) flush() {
 }
 
 func summarise(failures []activityEntry) (string, string) {
-	title := "A file could not be transferred"
-	if len(failures) > 1 {
-		title = fmt.Sprintf("%d files could not be transferred", len(failures))
-	}
+	title := i18n.N("activity.failed", len(failures))
 	lines := []string{}
 	for i, f := range failures {
 		if i == 3 {
-			lines = append(lines, fmt.Sprintf("... and %d more - see Shared folders, Activity", len(failures)-3))
+			lines = append(lines, i18n.T("activity.more", "n", len(failures)-3))
 			break
 		}
 		lines = append(lines, fmt.Sprintf("%s/%s: %s", f.Share, f.Path, f.Message))

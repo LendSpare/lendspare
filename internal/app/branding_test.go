@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // The product is LendSpare: its link scheme, its config directory and the Store package agree.
@@ -85,5 +87,22 @@ func TestMsixPackerShipsTheConsoleBuild(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"$layout/lendspare-cli.exe"`) {
 		t.Fatal("pack-msix.sh does not put lendspare-cli.exe in the package")
+	}
+}
+
+// The package declares every language the app speaks, so the Store lists them.
+func TestMsixManifestDeclaresTheAppLanguages(t *testing.T) {
+	raw, err := os.ReadFile("../../packaging/msix/AppxManifest.xml.in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range i18n.Supported {
+		code := l.Code
+		if code == "en" {
+			code = "en-us"
+		}
+		if !strings.Contains(string(raw), `<Resource Language="`+code+`" />`) {
+			t.Errorf("the manifest does not declare %s", code)
+		}
 	}
 }
