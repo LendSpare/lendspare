@@ -39,6 +39,9 @@ const (
 
 var errStopped = errors.New("stopped by the server")
 
+// heartbeatEvery is how often a running job's lease is renewed; the answer may stop the job.
+var heartbeatEvery = time.Minute
+
 func (d *daemon) runContainerJob(j *job) error {
 	var payload map[string]any
 	_ = json.Unmarshal(j.Payload, &payload)
@@ -298,7 +301,7 @@ func (d *daemon) waitContainer(name string, j *job, usesGPU bool, timeout time.D
 			_ = proc.Command(d.cfg.docker, "kill", name).Run()
 			return 0, false, false, y
 		}
-		if time.Since(lastBeat) > time.Minute {
+		if time.Since(lastBeat) > heartbeatEvery {
 			lastBeat = time.Now()
 			if !d.api.heartbeat(guid) {
 				_ = proc.Command(d.cfg.docker, "kill", name).Run()

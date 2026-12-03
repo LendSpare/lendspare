@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -115,6 +116,8 @@ func (d *daemon) comfyReady() bool {
 
 // --- a comfy job -------------------------------------------------------------
 
+var comfyPollEvery = 2 * time.Second
+
 type comfyPayload struct {
 	Prompt string          `json:"prompt"`
 	Seed   *int            `json:"seed"`
@@ -129,14 +132,26 @@ func (d *daemon) runComfyJob(j *job) (err error) {
 	var p comfyPayload
 	_ = json.Unmarshal(j.Payload, &p)
 	left := &comfyJobFiles{}
-	defer func() { d.finishComfyJob(left, err != nil) }()
+	stopped := false
+	defer func() {
+		r := recover()
+		d.finishComfyJob(left, err != nil || stopped || r != nil)
+		if r != nil {
+			panic(r)
+		}
+	}()
 	var names map[string]string
 	if len(j.Inputs) > 0 {
 		if names, err = d.uploadInputs(j.Inputs, left); err != nil {
 			return err
 		}
 	}
-	images, err := d.runComfy(j.WorkflowJSON, p, names, left)
+	images, err := d.runComfy(j.GUID, j.WorkflowJSON, p, names, left)
+	if errors.Is(err, errStopped) {
+		stopped = true
+		log.Printf("[lendspare] job %s stopped by the server", short(j.GUID))
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -241,8 +256,9 @@ func (d *daemon) comfyPost(endpoint string, body any) error {
 
 // runComfy fills the curated template's prompt/seed (an imported graph arrives filled in),
 // places uploaded input images, submits it to ComfyUI, waits for completion, and returns
-// the rendered PNGs.
-func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string, left *comfyJobFiles) ([][]byte, error) {
+// the rendered PNGs. While it waits it keeps the job's lease: errStopped when the server
+// wants the job stopped.
+func (d *daemon) runComfy(guid, graph string, p comfyPayload, inputs map[string]string, left *comfyJobFiles) ([][]byte, error) {
 	if graph == "" || graph == "null" {
 		return nil, fmt.Errorf("job has no workflow graph")
 	}
@@ -281,6 +297,7 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 		left.promptID = pr.PromptID
 	}
 	deadline := time.Now().Add(time.Duration(d.cfg.jobTimeoutSec) * time.Second)
+	lastBeat := time.Now()
 	for time.Now().Before(deadline) {
 		imgs, done, err := d.pollHistory(pr.PromptID, left)
 		if err != nil {
@@ -289,7 +306,13 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 		if done {
 			return imgs, nil
 		}
-		time.Sleep(2 * time.Second)
+		if guid != "" && d.api != nil && time.Since(lastBeat) > heartbeatEvery {
+			lastBeat = time.Now()
+			if !d.api.heartbeat(guid) {
+				return nil, errStopped
+			}
+		}
+		time.Sleep(comfyPollEvery)
 	}
 	return nil, fmt.Errorf("comfy render timed out after %ds", d.cfg.jobTimeoutSec)
 }

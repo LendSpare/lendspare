@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -533,6 +534,18 @@ func (d *daemon) shutdown() {
 
 func (d *daemon) process(j *job) {
 	log.Printf("[lendspare] job %s (%s, %s)", short(j.GUID), j.Kind, j.Workflow)
+	defer func() {
+		// The job's own deferred cleanup has run; the loop goes on. A panic's value can hold
+		// job data: only a runtime error's text is logged.
+		if r := recover(); r != nil {
+			what := fmt.Sprintf("%T", r)
+			if re, ok := r.(runtime.Error); ok {
+				what = re.Error()
+			}
+			log.Printf("[lendspare] job %s failed: internal error (%s) — reporting", short(j.GUID), what)
+			_ = d.api.submit(map[string]any{"job": j.GUID, "error": "internal error"})
+		}
+	}()
 	var err error
 	switch j.Kind {
 	case "llm":
