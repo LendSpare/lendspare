@@ -57,3 +57,15 @@ func (s *status) setPaused(p bool) {
 	s.paused = p
 	s.mu.Unlock()
 }
+
+// idleText is the status (every platform: the daemon sets it, the tray shows it) while no job can be asked for: nothing connected, connections that
+// cannot run (a provider no longer allowed, or disconnected by it), or computing switched off.
+func idleText(connections, usable int) string {
+	switch {
+	case connections == 0:
+		return textReady
+	case usable == 0:
+		return "No connection can run - see Connections and folders"
+	}
+	return "Connected - computing is off"
+}
