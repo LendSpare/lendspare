@@ -16,6 +16,10 @@ type fakeComfy struct {
 	*httptest.Server
 	prompt   map[string]any
 	uploaded []byte
+	// cleanup requests: POST /history {"delete":[...]} and POST /free
+	historyDeleted []string
+	freed          bool
+	historyStatus  int // non-zero: answer POST /history with this status
 }
 
 func newFakeComfy(t *testing.T) *fakeComfy {
@@ -58,6 +62,18 @@ func newFakeComfy(t *testing.T) *fakeComfy {
 			fmt.Fprint(w, `{"p1":{"outputs":{"9":{"images":[{"filename":"out.png","subfolder":"","type":"output"}]}}}}`)
 		case "/view":
 			w.Write(png)
+		case "/history":
+			var body struct {
+				Delete []string `json:"delete"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if f.historyStatus != 0 {
+				w.WriteHeader(f.historyStatus)
+				return
+			}
+			f.historyDeleted = append(f.historyDeleted, body.Delete...)
+		case "/free":
+			f.freed = true
 		default:
 			http.NotFound(w, r)
 		}
@@ -190,7 +206,7 @@ func TestTypedJobUploadsItsInputImageAndLeavesThePromptAlone(t *testing.T) {
 
 	d := &daemon{http: c.Client(), comfyURL: c.URL, cfg: config{jobTimeoutSec: 5},
 		api: &apiClient{server: server.URL, token: "tok", http: server.Client()}}
-	names, err := d.uploadInputs([]jobInput{{Name: "image", URL: server.URL + "/in", SHA256: "abcdef0123456789"}})
+	names, err := d.uploadInputs([]jobInput{{Name: "image", URL: server.URL + "/in", SHA256: "abcdef0123456789"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +217,7 @@ func TestTypedJobUploadsItsInputImageAndLeavesThePromptAlone(t *testing.T) {
 		`"2":{"class_type":"CLIPTextEncode","inputs":{"text":"keep {{prompt}} and {{input:image}} as typed"}},` +
 		`"3":{"class_type":"KSampler","inputs":{"seed":156680208700286}}}`
 	p := comfyPayload{Params: json.RawMessage(`{"prompt":"x"}`), Prompt: "REPLACED"}
-	images, err := d.runComfy(graph, p, names)
+	images, err := d.runComfy(graph, p, names, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +241,7 @@ func TestCuratedTemplateStillGetsPromptAndSeed(t *testing.T) {
 	d := &daemon{http: c.Client(), comfyURL: c.URL, cfg: config{jobTimeoutSec: 5}}
 	seed := 7
 	graph := `{"6":{"class_type":"CLIPTextEncode","inputs":{"text":"{{prompt}}"}},"13":{"class_type":"KSampler","inputs":{"seed":{{seed}}}}}`
-	if _, err := d.runComfy(graph, comfyPayload{Prompt: `a "quoted" lake`, Seed: &seed}, nil); err != nil {
+	if _, err := d.runComfy(graph, comfyPayload{Prompt: `a "quoted" lake`, Seed: &seed}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if inputsOf(c.prompt, "6")["text"] != `a "quoted" lake` || fmt.Sprint(inputsOf(c.prompt, "13")["seed"]) != "7" {

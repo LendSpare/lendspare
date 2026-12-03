@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -18,6 +19,7 @@ import (
 // testdata/comfy-product-composite.json is a copy of agents/mesh/workflows/ (a PHP unit
 // test keeps the two identical).
 func TestProductJobUploadsThePhotoAndSubmitsTheComposite(t *testing.T) {
+	removed, stopped := fakeComfyCleanup(t, nil)
 	c := newFakeComfy(t)
 	defer c.Close()
 	photo := []byte("\x89PNG\r\n\x1a\nproduct")
@@ -61,6 +63,11 @@ func TestProductJobUploadsThePhotoAndSubmitsTheComposite(t *testing.T) {
 		Inputs:  []jobInput{{Name: "image", Role: "input", SHA256: "0123456789abcdef", URL: server.URL + "/api/v1/mesh/input/g1/7?exp=1&sig=s"}}}
 	if err := d.runComfyJob(j); err != nil {
 		t.Fatal(err)
+	}
+	if want := []string{"input/uploaded-image.png", "output/out.png"}; !reflect.DeepEqual(*removed, want) || *stopped != 0 ||
+		!reflect.DeepEqual(c.historyDeleted, []string{"p1"}) {
+		t.Fatalf("after delivery the job's files and history must be gone: removed %v, history %v, restarts %d",
+			*removed, c.historyDeleted, *stopped)
 	}
 
 	if string(c.uploaded) != string(photo) {

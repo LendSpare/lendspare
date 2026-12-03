@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -124,17 +125,18 @@ type comfyPayload struct {
 // typed: the graph arrives filled in by parameter; only input images remain to place.
 func (p comfyPayload) typed() bool { return len(p.Params) > 0 && string(p.Params) != "null" }
 
-func (d *daemon) runComfyJob(j *job) error {
+func (d *daemon) runComfyJob(j *job) (err error) {
 	var p comfyPayload
 	_ = json.Unmarshal(j.Payload, &p)
+	left := &comfyJobFiles{}
+	defer func() { d.finishComfyJob(left, err != nil) }()
 	var names map[string]string
 	if len(j.Inputs) > 0 {
-		var err error
-		if names, err = d.uploadInputs(j.Inputs); err != nil {
+		if names, err = d.uploadInputs(j.Inputs, left); err != nil {
 			return err
 		}
 	}
-	images, err := d.runComfy(j.WorkflowJSON, p, names)
+	images, err := d.runComfy(j.WorkflowJSON, p, names, left)
 	if err != nil {
 		return err
 	}
@@ -145,10 +147,102 @@ func (d *daemon) runComfyJob(j *job) error {
 	return d.api.submit(map[string]any{"job": j.GUID, "images": b64})
 }
 
+// comfyJobFiles is what one job leaves inside the long-lived ComfyUI container: its prompt in
+// ComfyUI's history and its files under input/, output/ and temp/ (paths relative to the
+// container's working directory, the ComfyUI root). None of it may outlive the job.
+type comfyJobFiles struct {
+	promptID string
+	paths    []string
+}
+
+func (f *comfyJobFiles) add(dir, subfolder, name string) {
+	if f == nil {
+		return
+	}
+	if rel, ok := comfyRelPath(dir, subfolder, name); ok {
+		f.paths = append(f.paths, rel)
+	}
+}
+
+// comfyRelPath joins a file ComfyUI reported into a path under its folder, refusing anything
+// that would leave it.
+func comfyRelPath(dir, subfolder, name string) (string, bool) {
+	if name == "" || (dir != "input" && dir != "output" && dir != "temp") {
+		return "", false
+	}
+	rel := path.Clean(path.Join(dir, subfolder, name))
+	if !strings.HasPrefix(rel, dir+"/") || strings.Contains(rel, "\\") {
+		return "", false
+	}
+	return rel, true
+}
+
+// removeInComfy deletes files inside the ComfyUI container (a variable so tests need no Docker).
+var removeInComfy = func(d *daemon, paths []string) error {
+	args := append([]string{"exec", d.cfg.containerName, "rm", "-f", "--"}, paths...)
+	if out, err := proc.Command(d.cfg.docker, args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, lastLine(out))
+	}
+	return nil
+}
+
+// stopComfyForCleanup ends the container, and with it (--rm, no volumes) every job file in it.
+var stopComfyForCleanup = func(d *daemon) { d.stopComfyContainer() }
+
+// finishComfyJob removes the job's data from ComfyUI once the job has ended. A failed job whose
+// prompt was submitted may still be rendering, and a cleanup step may fail: in both cases the
+// container is stopped instead; it starts again when the GPU is next idle.
+func (d *daemon) finishComfyJob(left *comfyJobFiles, failed bool) {
+	if left.promptID == "" && len(left.paths) == 0 {
+		return
+	}
+	if failed && left.promptID != "" {
+		log.Printf("[lendspare] job ended with its render possibly still running - restarting ComfyUI to remove its data")
+		stopComfyForCleanup(d)
+		return
+	}
+	if err := d.cleanComfyJob(left); err != nil {
+		log.Printf("[lendspare] could not remove a job's data from ComfyUI (%v) - restarting ComfyUI instead", err)
+		stopComfyForCleanup(d)
+	}
+}
+
+func (d *daemon) cleanComfyJob(left *comfyJobFiles) error {
+	if len(left.paths) > 0 {
+		if err := removeInComfy(d, left.paths); err != nil {
+			return err
+		}
+	}
+	if left.promptID == "" {
+		return nil
+	}
+	if err := d.comfyPost("/history", map[string]any{"delete": []string{left.promptID}}); err != nil {
+		return err
+	}
+	// Drops cached node outputs (the job's images and latents in memory); models stay loaded.
+	if err := d.comfyPost("/free", map[string]any{"unload_models": false, "free_memory": true}); err != nil {
+		log.Printf("[lendspare] ComfyUI /free: %v", err)
+	}
+	return nil
+}
+
+func (d *daemon) comfyPost(endpoint string, body any) error {
+	b, _ := json.Marshal(body)
+	resp, err := d.http.Post(d.comfyURL+endpoint, "application/json", bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("comfy %s %d", endpoint, resp.StatusCode)
+	}
+	return nil
+}
+
 // runComfy fills the curated template's prompt/seed (an imported graph arrives filled in),
 // places uploaded input images, submits it to ComfyUI, waits for completion, and returns
 // the rendered PNGs.
-func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string) ([][]byte, error) {
+func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string, left *comfyJobFiles) ([][]byte, error) {
 	if graph == "" || graph == "null" {
 		return nil, fmt.Errorf("job has no workflow graph")
 	}
@@ -182,9 +276,12 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 	if err := json.Unmarshal(b, &pr); err != nil || pr.PromptID == "" {
 		return nil, fmt.Errorf("comfy /prompt: no prompt_id (%s)", truncate(string(b), 200))
 	}
+	if left != nil {
+		left.promptID = pr.PromptID
+	}
 	deadline := time.Now().Add(time.Duration(d.cfg.jobTimeoutSec) * time.Second)
 	for time.Now().Before(deadline) {
-		imgs, done, err := d.pollHistory(pr.PromptID)
+		imgs, done, err := d.pollHistory(pr.PromptID, left)
 		if err != nil {
 			return nil, err
 		}
@@ -196,7 +293,7 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 	return nil, fmt.Errorf("comfy render timed out after %ds", d.cfg.jobTimeoutSec)
 }
 
-func (d *daemon) pollHistory(promptID string) ([][]byte, bool, error) {
+func (d *daemon) pollHistory(promptID string, left *comfyJobFiles) ([][]byte, bool, error) {
 	resp, err := d.http.Get(d.comfyURL + "/history/" + promptID)
 	if err != nil {
 		return nil, false, err
@@ -222,6 +319,7 @@ func (d *daemon) pollHistory(promptID string) ([][]byte, bool, error) {
 	var images [][]byte
 	for _, node := range entry.Outputs {
 		for _, img := range node.Images {
+			left.add(img.Type, img.Subfolder, img.Filename)
 			if img.Type != "output" {
 				continue
 			}
