@@ -181,7 +181,7 @@ func comfyRelPath(dir, subfolder, name string) (string, bool) {
 var removeInComfy = func(d *daemon, paths []string) error {
 	args := append([]string{"exec", d.cfg.containerName, "rm", "-f", "--"}, paths...)
 	if out, err := proc.Command(d.cfg.docker, args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, lastLine(out))
+		return fmt.Errorf("%w%s", err, dockerMessage(out))
 	}
 	return nil
 }
@@ -256,8 +256,9 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 	}
 
 	var prompt map[string]any
-	if err := decodeNumbers([]byte(graph), &prompt); err != nil {
-		return nil, fmt.Errorf("bad workflow graph after substitution: %w", err)
+	if decodeNumbers([]byte(graph), &prompt) != nil {
+		// json's message quotes a character of the graph, which holds the prompt.
+		return nil, fmt.Errorf("bad workflow graph after substitution")
 	}
 	fillPlaceholders(prompt, inputs)
 	body, _ := json.Marshal(map[string]any{"prompt": prompt, "client_id": "lendspare"})
@@ -271,10 +272,10 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("comfy /prompt %d: %s", resp.StatusCode, truncate(string(b), 300))
+		return nil, comfyPromptError(resp.StatusCode, b)
 	}
 	if err := json.Unmarshal(b, &pr); err != nil || pr.PromptID == "" {
-		return nil, fmt.Errorf("comfy /prompt: no prompt_id (%s)", truncate(string(b), 200))
+		return nil, fmt.Errorf("comfy /prompt: no prompt_id")
 	}
 	if left != nil {
 		left.promptID = pr.PromptID
@@ -301,6 +302,10 @@ func (d *daemon) pollHistory(promptID string, left *comfyJobFiles) ([][]byte, bo
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	var hist map[string]struct {
+		Status struct {
+			StatusStr string            `json:"status_str"`
+			Messages  []json.RawMessage `json:"messages"`
+		} `json:"status"`
 		Outputs map[string]struct {
 			Images []struct {
 				Filename  string `json:"filename"`
@@ -320,7 +325,7 @@ func (d *daemon) pollHistory(promptID string, left *comfyJobFiles) ([][]byte, bo
 	for _, node := range entry.Outputs {
 		for _, img := range node.Images {
 			left.add(img.Type, img.Subfolder, img.Filename)
-			if img.Type != "output" {
+			if img.Type != "output" || entry.Status.StatusStr == "error" {
 				continue
 			}
 			data, err := d.fetchImage(img.Filename, img.Subfolder, img.Type)
@@ -328,6 +333,9 @@ func (d *daemon) pollHistory(promptID string, left *comfyJobFiles) ([][]byte, bo
 				images = append(images, data)
 			}
 		}
+	}
+	if entry.Status.StatusStr == "error" {
+		return nil, true, comfyExecutionError(entry.Status.Messages)
 	}
 	return images, true, nil
 }

@@ -71,16 +71,17 @@ func (d *daemon) runContainerJob(j *job) error {
 	_ = os.Chmod(outDir, 0o777)
 
 	inputs := []map[string]any{}
-	for _, in := range j.Inputs {
+	for i, in := range j.Inputs {
 		name := filepath.Base(in.Name)
 		f, err := os.Create(filepath.Join(taskDir, "inputs", name))
 		if err != nil {
-			return err
+			return fmt.Errorf("input %d: cannot create its file", i+1)
 		}
 		_, err = d.api.download(in.URL, f)
 		f.Close()
 		if err != nil {
-			return fmt.Errorf("input %s: %w", name, err)
+			// By number: an input's name can be the buyer's file name.
+			return fmt.Errorf("input %d (%s): %w", i+1, safeToken(in.Role), err)
 		}
 		inputs = append(inputs, map[string]any{"name": name, "role": in.Role, "path": "/task/inputs/" + name})
 	}
