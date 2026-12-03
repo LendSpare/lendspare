@@ -17,4 +17,7 @@ func attachConsole() {
 		os.Stdout, os.Stderr = out, out
 		log.SetOutput(out)
 	}
+	if in, err := os.OpenFile("CONIN$", os.O_RDWR, 0); err == nil {
+		os.Stdin = in // `lendspare connect` asks before it connects
+	}
 }

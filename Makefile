@@ -50,7 +50,8 @@ dist-signed:
 # Microsoft Store package (on Windows; the Store signs it). See scripts/pack-msix.sh.
 msix:
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-H=windowsgui" -o dist/lendspare-windows.exe ./cmd/lendspare
-	bash scripts/pack-msix.sh dist/lendspare-windows.exe
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-H=windows" -o dist/lendspare-windows-cli.exe ./cmd/lendspare
+	bash scripts/pack-msix.sh dist/lendspare-windows.exe dist/lendspare-windows-cli.exe
 
 docker:
 	$(DOCKER) build -t lendspare:local .

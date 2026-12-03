@@ -38,8 +38,9 @@
             <uap:DisplayName>LendSpare</uap:DisplayName>
           </uap:Protocol>
         </uap:Extension>
-        <!-- `lendspare connect`, `lendspare connections`, ... from a terminal. -->
-        <uap3:Extension Category="windows.appExecutionAlias" Executable="lendspare.exe" EntryPoint="Windows.FullTrustApplication">
+        <!-- `lendspare connect`, `lendspare status`, ... from a terminal: the console build, which a
+             terminal waits for (it would not wait for the GUI lendspare.exe, nor give it input). -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="lendspare-cli.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="lendspare.exe" />
           </uap3:AppExecutionAlias>

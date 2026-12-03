@@ -113,6 +113,7 @@ func Main() {
 		startupLink = args[0]
 		os.Args = os.Args[:1] // continue as a normal start; the link is confirmed once up
 	} else if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		attachConsole()
 		os.Exit(runSubcommand(args[0], args[1:]))
 	}
 	cfg := config{}
@@ -155,6 +156,7 @@ func Main() {
 	}
 
 	if showVersion {
+		attachConsole()
 		fmt.Println("LendSpare", daemonVersion)
 		return
 	}
