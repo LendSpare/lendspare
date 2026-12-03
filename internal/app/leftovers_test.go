@@ -1,0 +1,121 @@
+package app
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestLeftoverJobDirectoriesAreRemovedAndNothingElse(t *testing.T) {
+	work := t.TempDir()
+	mk := func(p string) {
+		if err := os.MkdirAll(filepath.Join(work, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("lendspare-job-111/task/inputs")
+	mk("lendspare-job-222/out")
+	mk("other/lendspare-job-333") // not directly under the work dir
+	mk("my-lendspare-job-444")
+	if err := os.WriteFile(filepath.Join(work, "lendspare-job-111/task/inputs/cv.pdf"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "lendspare-job-file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A link of that name to somewhere else: neither it nor its target is touched.
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linked := os.Symlink(outside, filepath.Join(work, "lendspare-job-link")) == nil
+	if !linked {
+		t.Log("this system makes no symlinks: the link case is not exercised")
+	}
+
+	if n := removeJobDirs(work); n != 2 {
+		t.Fatalf("removed %d, want 2", n)
+	}
+	var left []string
+	entries, _ := os.ReadDir(work)
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	want := []string{"lendspare-job-file", "my-lendspare-job-444", "other"}
+	if linked {
+		want = []string{"lendspare-job-file", "lendspare-job-link", "my-lendspare-job-444", "other"}
+	}
+	if !reflect.DeepEqual(left, want) {
+		t.Fatalf("left %v, want %v", left, want)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
+		t.Fatal("the link's target was removed")
+	}
+	if removeJobDirs(filepath.Join(work, "missing")) != 0 {
+		t.Fatal("a missing work dir has nothing to remove")
+	}
+}
+
+// fakeDocker answers `ps` and `network ls` with these names and records every other command.
+func fakeDocker(t *testing.T, containers, networks string, fail bool) *[]string {
+	ran := &[]string{}
+	orig := dockerCmd
+	dockerCmd = func(_ string, args ...string) ([]byte, error) {
+		if fail {
+			return nil, errors.New("exec: docker: not found")
+		}
+		switch strings.Join(args[:2], " ") {
+		case "ps -a":
+			return []byte(containers), nil
+		case "network ls":
+			return []byte(networks), nil
+		}
+		*ran = append(*ran, strings.Join(args, " "))
+		return nil, nil
+	}
+	t.Cleanup(func() { dockerCmd = orig })
+	return ran
+}
+
+func TestLeftoverContainersAndNetworksAreRemovedOnlyByTheAppsNames(t *testing.T) {
+	ran := fakeDocker(t,
+		"lendspare-web-1\nlendspare-comfy\nlendspare-comfy-fwd\nlendspare-job-ab12cd34\nlendspare-egress-ab12cd34\nmy-lendspare-job-x\npostgres\n",
+		"bridge\nlendspare-net-ab12cd34\nlendspare-comfy-net\nlendspare_default\n", false)
+	d := &daemon{cfg: config{containerName: "lendspare-comfy"}}
+	d.removeEngineLeftovers()
+	want := []string{
+		"rm -f lendspare-job-ab12cd34", "rm -f lendspare-egress-ab12cd34",
+		"rm -f lendspare-comfy-fwd", "rm -f lendspare-comfy",
+		"network rm lendspare-net-ab12cd34",
+	}
+	if !reflect.DeepEqual(*ran, want) {
+		t.Fatalf("ran %q\nwant %q", *ran, want)
+	}
+
+	// Nothing left: nothing removed.
+	ran = fakeDocker(t, "lendspare-web-1\n", "bridge\n", false)
+	d.removeEngineLeftovers()
+	if len(*ran) != 0 {
+		t.Fatalf("ran %q", *ran)
+	}
+}
+
+func TestLeftoverCleanupWithoutAContainerEngine(t *testing.T) {
+	ran := fakeDocker(t, "", "", true)
+	work := t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, "lendspare-job-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{cfg: config{containerName: "lendspare-comfy", docker: "no-such-docker-binary", workDir: work}}
+	d.removeEngineLeftovers()
+	d.removeJobLeftovers()
+	if len(*ran) != 0 {
+		t.Fatalf("ran %q", *ran)
+	}
+	if _, err := os.Stat(filepath.Join(work, "lendspare-job-1")); !os.IsNotExist(err) {
+		t.Fatal("the job directory must go even without an engine")
+	}
+}

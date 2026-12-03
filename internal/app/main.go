@@ -223,6 +223,8 @@ type daemon struct {
 	comfyOwned bool // we start/stop the curated container
 	lastLLM    time.Time
 
+	engineSwept bool // the containers earlier jobs left are gone (leftovers.go)
+
 	comfyCaps      *comfyCaps // last known node classes + model files (kept while the container is down)
 	serverImageRef string     // the image a connected provider says its listings need (no --image)
 	lastImageCheck time.Time
@@ -298,9 +300,8 @@ func (d *daemon) run() {
 		d.shutdown()
 	}()
 
-	if d.comfyOwned {
-		d.stopComfyContainer() // a leftover container holds VRAM
-	}
+	// Before any job: what earlier jobs left (and a leftover ComfyUI holds VRAM).
+	d.engineSwept = d.removeJobLeftovers()
 	d.refreshLLM()
 	d.mgr.onChange = func() { d.reportAll() }
 	if d.files != nil {
@@ -321,6 +322,10 @@ func (d *daemon) run() {
 // step is one pass of the compute loop: sweep housekeeping, then - if some connection may run
 // work now - claim at most one job, from the connection whose turn it is.
 func (d *daemon) step() {
+	if !d.engineSwept && engine.Available(d.cfg.docker) {
+		d.removeEngineLeftovers() // the engine came up after the app, as after a restart
+		d.engineSwept = true
+	}
 	conns := d.mgr.computeConns()
 	if time.Since(d.lastLLM) > 5*time.Minute && len(conns) > 0 {
 		if d.refreshLLM() {
@@ -518,12 +523,11 @@ func (d *daemon) hourlyReports() {
 	}
 }
 
-// shutdown frees the GPU and ends the process.
+// shutdown frees the GPU, removes the data of a job that is still running (os.Exit runs no
+// deferred cleanup) and ends the process.
 func (d *daemon) shutdown() {
 	log.Printf("[lendspare] shutting down, freeing the GPU")
-	if d.comfyOwned {
-		d.stopComfyContainer()
-	}
+	d.removeJobLeftovers()
 	os.Exit(0)
 }
 

@@ -51,11 +51,15 @@ func (d *daemon) runContainerJob(j *job) error {
 		return err
 	}
 
-	dir, err := os.MkdirTemp(d.cfg.workDir, "lendspare-job-")
+	dir, err := os.MkdirTemp(d.cfg.workDir, jobDirPrefix)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("[lendspare] could not remove a job directory (%v) - it is removed at the next start", err)
+		}
+	}()
 	taskDir := filepath.Join(dir, "task")
 	outDir := filepath.Join(dir, "out")
 	for _, p := range []string{filepath.Join(taskDir, "inputs"), outDir} {
@@ -100,7 +104,7 @@ func (d *daemon) runContainerJob(j *job) error {
 			"http_proxy="+proxyURL, "NO_PROXY=localhost,127.0.0.1")
 	}
 
-	name := "lendspare-job-" + short(j.GUID)
+	name := jobContainer(j)
 	args := []string{"run", "-d", "--name", name,
 		"--network", network,
 		"--memory", fmt.Sprintf("%dm", limits.memoryMB), "--cpus", fmt.Sprintf("%g", limits.cpus),
@@ -393,8 +397,8 @@ func setupEgress(docker, id string, hosts []string) (network, proxy string, clea
 	if err != nil {
 		return "", "", nil, err
 	}
-	network = "lendspare-net-" + id
-	proxyName := "lendspare-egress-" + id
+	network = jobNetworkPrefix + id
+	proxyName := egressProxyPrefix + id
 	cleanup = func() {
 		_ = proc.Command(docker, "rm", "-f", proxyName).Run()
 		_ = proc.Command(docker, "network", "rm", network).Run()

@@ -115,7 +115,7 @@ func (d *daemon) yieldFor(j *job, usesGPU bool) *yieldError {
 	return nil
 }
 
-func jobContainer(j *job) string { return "lendspare-job-" + short(j.GUID) }
+func jobContainer(j *job) string { return jobContainerPrefix + short(j.GUID) }
 
 func (d *daemon) setLastYield(text string) {
 	d.gpuMu.Lock()
