@@ -348,6 +348,20 @@ func TestComfyRealJobsLeaveNothingBehind(t *testing.T) {
 		c.assertClean("restarted")
 	})
 
+	t.Run("graph refused", func(t *testing.T) {
+		c.t = t
+		// ComfyUI logs the values it refuses ("Value not in list: upscale_method: '...'").
+		refused := strings.Replace(slowGraph, `"upscale_method": "bicubic"`, `"upscale_method": "`+realMarker+` in a sentence"`, 1)
+		err := c.d.runComfyJob(c.job("real-refused-0007", refused, map[string][]byte{"image": good}))
+		if err == nil || err.Error() != "comfy /prompt 400: prompt_outputs_failed_validation; node 2 ImageScale: value_not_in_list" {
+			t.Fatalf("err = %v", err)
+		}
+		t.Logf("error: %v", err)
+		c.assertGone("after a refused graph (its log goes with the container)")
+		c.start()
+		c.assertClean("restarted")
+	})
+
 	t.Run("stopped by the server mid-render", func(t *testing.T) {
 		c.t = t
 		beat, poll := heartbeatEvery, comfyPollEvery

@@ -161,7 +161,7 @@ func (m *meshAPI) last() map[string]any {
 }
 
 func TestARefusedComfyPromptReachesNeitherTheLogNorTheServer(t *testing.T) {
-	fakeComfyCleanup(t, nil)
+	_, stopped := fakeComfyCleanup(t, nil)
 	comfy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprintf(w, `{"error":{"type":"prompt_outputs_failed_validation","message":"%[1]s"},"node_errors":{"6":{"class_type":"CLIPTextEncode","errors":[{"type":"bad","message":"%[1]s","details":"%[1]s"}]}}}`, buyerPrompt)
@@ -179,6 +179,9 @@ func TestARefusedComfyPromptReachesNeitherTheLogNorTheServer(t *testing.T) {
 	}
 	if strings.Contains(logged.String(), "Jane") || !strings.Contains(logged.String(), sent) {
 		t.Fatalf("log: %s", logged)
+	}
+	if *stopped != 1 {
+		t.Fatal("ComfyUI logs the values it refused: it must restart")
 	}
 }
 

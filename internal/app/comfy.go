@@ -169,10 +169,12 @@ func (d *daemon) runComfyJob(j *job) (err error) {
 
 // comfyJobFiles is what one job leaves inside the long-lived ComfyUI container: its prompt in
 // ComfyUI's history and its files under input/, output/ and temp/ (paths relative to the
-// container's working directory, the ComfyUI root). None of it may outlive the job.
+// container's working directory, the ComfyUI root). None of it may outlive the job. Nor may
+// what ComfyUI logs of a graph it refuses: the values it found wrong.
 type comfyJobFiles struct {
 	promptID string
 	paths    []string
+	sent     bool // the graph went to ComfyUI
 }
 
 func (f *comfyJobFiles) add(dir, subfolder, name string) {
@@ -210,14 +212,15 @@ var removeInComfy = func(d *daemon, paths []string) error {
 var stopComfyForCleanup = func(d *daemon) { d.stopComfyContainer() }
 
 // finishComfyJob removes the job's data from ComfyUI once the job has ended. A failed job whose
-// prompt was submitted may still be rendering, and a cleanup step may fail: in both cases the
-// container is stopped instead; it starts again when the GPU is next idle.
+// graph went to ComfyUI may still be rendering, or be quoted in ComfyUI's log, and a cleanup
+// step may fail: in each case the container is stopped instead (its log goes with it); it
+// starts again when the GPU is next idle.
 func (d *daemon) finishComfyJob(left *comfyJobFiles, failed bool) {
-	if left.promptID == "" && len(left.paths) == 0 {
+	if left.promptID == "" && len(left.paths) == 0 && !left.sent {
 		return
 	}
-	if failed && left.promptID != "" {
-		log.Printf("[lendspare] job ended with its render possibly still running - restarting ComfyUI to remove its data")
+	if failed && (left.promptID != "" || left.sent) {
+		log.Printf("[lendspare] job failed after its graph went to ComfyUI - restarting ComfyUI to remove its data")
 		stopComfyForCleanup(d)
 		return
 	}
@@ -283,6 +286,9 @@ func (d *daemon) runComfy(guid, graph string, p comfyPayload, inputs map[string]
 	}
 	fillPlaceholders(prompt, inputs)
 	body, _ := json.Marshal(map[string]any{"prompt": prompt, "client_id": "lendspare"})
+	if left != nil {
+		left.sent = true
+	}
 	resp, err := d.http.Post(d.comfyURL+"/prompt", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
