@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/secrets"
 )
 
@@ -52,6 +53,8 @@ func connect(t *testing.T, m *manager, origin, token string, scopes ...string) c
 // TestMain keeps the firewall retries (firewall.go) to milliseconds: a test that reaches a real
 // host in a sandbox without network must not wait half a minute, nor tell a desktop about it.
 func TestMain(m *testing.M) {
+	os.Setenv("LENDSPARE_LANG", "en") // the texts tests compare are the English ones, whatever the machine speaks
+	i18n.SetLanguage("")
 	for i := range firewallBackoff {
 		firewallBackoff[i] = time.Millisecond
 	}

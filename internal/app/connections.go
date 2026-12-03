@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/secrets"
 )
 
@@ -42,6 +43,7 @@ func openManager(store secrets.Store, policy originPolicy) (*manager, error) {
 		return nil, err
 	}
 	m := &manager{secrets: store, policy: policy, cfg: cfg, clients: map[clientKey]*apiClient{}}
+	i18n.SetLanguage(cfg.Language)
 	created, err := ensureDevice(&m.cfg, store)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create this device's identity: %w", err)
@@ -89,6 +91,7 @@ func (m *manager) reloadLocked() {
 	}
 	m.cfg = cfg
 	m.mtime = fi.ModTime()
+	i18n.SetLanguage(cfg.Language)
 	m.clients = map[clientKey]*apiClient{}
 	log.Printf("[config] reloaded after a change made elsewhere")
 	if m.onChange != nil {
@@ -113,6 +116,29 @@ func (m *manager) deepLinkEnabled() bool {
 	defer m.mu.Unlock()
 	m.reloadLocked()
 	return !m.cfg.NoDeepLink
+}
+
+// language is the language the person chose; "" follows the system.
+func (m *manager) language() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reloadLocked()
+	return m.cfg.Language
+}
+
+// setLanguage keeps the choice ("" for the system's) and uses it from now on.
+func (m *manager) setLanguage(code string) error {
+	if code != "" && i18n.Normalize(code) != code {
+		return errors.New("unknown language")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cfg.Language = code
+	if err := m.saveLocked(); err != nil {
+		return err
+	}
+	i18n.SetLanguage(code)
+	return nil
 }
 
 func (m *manager) setDeepLink(on bool) error {

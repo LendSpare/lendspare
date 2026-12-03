@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/proc"
 )
 
@@ -131,7 +132,7 @@ func (s *settingsServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(settingsHTML))
+		_, _ = w.Write([]byte(s.page()))
 		return
 	case "/health":
 		w.WriteHeader(http.StatusNoContent)
@@ -166,6 +167,19 @@ func (s *settingsServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+// page is the settings page in the language in use: its texts go in with it (no request is
+// needed before the first paint), the person's choice and the list for the language menu too.
+func (s *settingsServer) page() string {
+	lang, pref := i18n.Language(), ""
+	if s.app != nil && s.app.mgr != nil {
+		pref = s.app.mgr.language()
+	}
+	data, _ := json.Marshal(map[string]any{"lang": lang, "pref": pref, "system": i18n.Name(i18n.SystemLanguage()),
+		"langs": i18n.Supported, "msgs": i18n.Messages(lang)}) // json escapes < > &, so it cannot end the script
+	page := strings.Replace(settingsHTML, `<html lang="en">`, `<html lang="`+lang+`">`, 1)
+	return strings.Replace(page, "/*I18N*/null", string(data), 1)
+}
+
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
@@ -186,6 +200,9 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 	}
 	if out, handled, err := computeAPI(r.Method, r.URL.Path, body); handled {
 		return out, err
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/api/language" && s.app != nil && s.app.mgr != nil {
+		return map[string]any{"ok": true}, s.app.mgr.setLanguage(strField(body, "language"))
 	}
 	if s.files == nil {
 		return nil, errors.New("shared folders could not start - see the log")

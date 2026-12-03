@@ -60,7 +60,8 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     </div>
     <div class="small muted" style="text-align: right;">This computer's code: <span class="code" id="mycode"></span>
       <label class="check" style="justify-content: flex-end; margin-top: 4px;" id="autostart-row"><input type="checkbox" id="autostart"> Start when I log in</label>
-      <a href="#" class="small" id="autostart-managed" hidden>Start when I log in: Windows Settings</a></div>
+      <a href="#" class="small" id="autostart-managed" hidden>Start when I log in: Windows Settings</a>
+      <label class="check" style="justify-content: flex-end; margin-top: 4px;"><span data-i18n="core.language.label"></span> <select id="language"></select></label></div>
   </div>
 
   <section id="unsafe-box" hidden style="border-color: var(--bad);">
@@ -207,6 +208,51 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
   var m = /[#&]t=([a-f0-9]+)/.exec(location.hash);
   if (m) { token = m[1]; try { sessionStorage.setItem('lendspareToken', token); } catch (e) {} history.replaceState(null, '', location.pathname); }
   var state = null, sharesKey = '';
+
+  // Texts: internal/i18n/locales, the language in use with English filling gaps, put in by the
+  // server (settingsServer.page). {name} placeholders as in Go; tn() picks the plural form.
+  var I18N = /*I18N*/null || {lang: 'en', pref: '', system: 'English', langs: [], msgs: {}};
+  function t(key, vars) {
+    var s = Object.prototype.hasOwnProperty.call(I18N.msgs, key) ? I18N.msgs[key] : key;
+    return s.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, function (m, k) { return vars && Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : m; });
+  }
+  // pluralForm is i18n.PluralForm (Go) again: keep the two the same.
+  function pluralForm(n) {
+    var l = I18N.lang, m10 = n % 10, m100 = n % 100;
+    if (l === 'cs' || l === 'sk') return n === 1 ? 'one' : (n >= 2 && n <= 4 ? 'few' : 'other');
+    if (l === 'pl') return n === 1 ? 'one' : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'few' : 'many');
+    if (l === 'uk') return m10 === 1 && m100 !== 11 ? 'one' : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'few' : 'many');
+    if (l === 'fr') return n === 0 || n === 1 ? 'one' : 'other';
+    return n === 1 ? 'one' : 'other';
+  }
+  function tn(key, n, vars) {
+    var v = {n: n}; for (var k in vars || {}) v[k] = vars[k];
+    var f = key + '.' + pluralForm(n);
+    if (!Object.prototype.hasOwnProperty.call(I18N.msgs, f)) f = key + (n === 1 ? '.one' : '.other');
+    return t(f, v);
+  }
+  // applyI18n fills the static page: data-i18n (text), data-i18n-html (the catalog's own markup),
+  // data-i18n-placeholder, data-i18n-title, data-i18n-aria-label.
+  function applyI18n(root) {
+    root = root || document;
+    Array.prototype.forEach.call(root.querySelectorAll('[data-i18n]'), function (el) { el.textContent = t(el.getAttribute('data-i18n')); });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-i18n-html]'), function (el) { el.innerHTML = t(el.getAttribute('data-i18n-html')); });
+    ['placeholder', 'title', 'aria-label'].forEach(function (a) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-i18n-' + a + ']'), function (el) { el.setAttribute(a, t(el.getAttribute('data-i18n-' + a))); });
+    });
+  }
+  applyI18n();
+  (function languageMenu() {
+    var sel = document.getElementById('language');
+    if (!sel) return;
+    var opts = [['', t('core.language.auto', {name: I18N.system})]].concat(I18N.langs.map(function (l) { return [l.code, l.name]; }));
+    sel.innerHTML = opts.map(function (o) {
+      return '<option value="' + o[0] + '"' + (o[0] === I18N.pref ? ' selected' : '') + '>' + o[1].replace(/[&<>"]/g, '') + '</option>';
+    }).join('');
+    sel.addEventListener('change', function () {
+      api('POST', '/api/language', {language: sel.value}).then(function () { location.reload(); }, function (e) { flash(e.message, true); });
+    });
+  })();
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
