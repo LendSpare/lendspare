@@ -181,7 +181,7 @@ func comfyRelPath(dir, subfolder, name string) (string, bool) {
 var removeInComfy = func(d *daemon, paths []string) error {
 	args := append([]string{"exec", d.cfg.containerName, "rm", "-f", "--"}, paths...)
 	if out, err := proc.Command(d.cfg.docker, args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("%v: %s", err, lastLine(out))
+		return fmt.Errorf("%w: %s", err, lastLine(out))
 	}
 	return nil
 }
