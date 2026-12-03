@@ -106,8 +106,8 @@ func (d *daemon) startComfyForwarder() error {
 
 func (d *daemon) stopComfyContainer() {
 	_, _, fwd := d.comfyNetworks()
-	_ = proc.Command(d.cfg.docker, "rm", "-f", fwd).Run()
-	_ = proc.Command(d.cfg.docker, "rm", "-f", d.cfg.containerName).Run()
+	_ = proc.Command(d.cfg.docker, "rm", "-f", "-v", fwd).Run()
+	_ = proc.Command(d.cfg.docker, "rm", "-f", "-v", d.cfg.containerName).Run()
 }
 
 func (d *daemon) comfyReady() bool {

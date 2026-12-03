@@ -87,8 +87,8 @@ func TestLeftoverContainersAndNetworksAreRemovedOnlyByTheAppsNames(t *testing.T)
 	d := &daemon{cfg: config{containerName: "lendspare-comfy"}}
 	d.removeEngineLeftovers()
 	want := []string{
-		"rm -f lendspare-job-ab12cd34", "rm -f lendspare-egress-ab12cd34",
-		"rm -f lendspare-comfy-fwd", "rm -f lendspare-comfy",
+		"rm -f -v lendspare-job-ab12cd34", "rm -f -v lendspare-egress-ab12cd34",
+		"rm -f -v lendspare-comfy-fwd", "rm -f -v lendspare-comfy",
 		"network rm lendspare-net-ab12cd34",
 	}
 	if !reflect.DeepEqual(*ran, want) {

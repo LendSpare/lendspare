@@ -136,7 +136,7 @@ func (d *daemon) runContainerJob(j *job) error {
 	}
 	args = append(args, ref)
 
-	_ = proc.Command(d.cfg.docker, "rm", "-f", name).Run()
+	_ = proc.Command(d.cfg.docker, "rm", "-f", "-v", name).Run()
 	if out, err := proc.Command(d.cfg.docker, args...).CombinedOutput(); err != nil {
 		msg := fmt.Sprintf("docker run: %v %s", err, truncate(string(out), 300))
 		if j.Kind == "grader" {
@@ -144,7 +144,7 @@ func (d *daemon) runContainerJob(j *job) error {
 		}
 		return errors.New(msg)
 	}
-	defer func() { _ = proc.Command(d.cfg.docker, "rm", "-f", name).Run() }()
+	defer func() { _ = proc.Command(d.cfg.docker, "rm", "-f", "-v", name).Run() }()
 
 	started := time.Now()
 	if usesGPU {
@@ -404,7 +404,7 @@ func setupEgress(docker, id string, hosts []string) (network, proxy string, clea
 	network = jobNetworkPrefix + id
 	proxyName := egressProxyPrefix + id
 	cleanup = func() {
-		_ = proc.Command(docker, "rm", "-f", proxyName).Run()
+		_ = proc.Command(docker, "rm", "-f", "-v", proxyName).Run()
 		_ = proc.Command(docker, "network", "rm", network).Run()
 	}
 	cleanup()

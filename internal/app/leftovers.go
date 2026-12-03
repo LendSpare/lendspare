@@ -57,14 +57,14 @@ func (d *daemon) removeEngineLeftovers() {
 		case name == d.cfg.containerName || name == fwd:
 			comfy++
 		case strings.HasPrefix(name, jobContainerPrefix) || strings.HasPrefix(name, egressProxyPrefix):
-			if _, err := dockerCmd(d.cfg.docker, "rm", "-f", name); err == nil {
+			if _, err := dockerCmd(d.cfg.docker, "rm", "-f", "-v", name); err == nil {
 				jobs++
 			}
 		}
 	}
 	if comfy > 0 {
-		_, _ = dockerCmd(d.cfg.docker, "rm", "-f", fwd)
-		_, _ = dockerCmd(d.cfg.docker, "rm", "-f", d.cfg.containerName)
+		_, _ = dockerCmd(d.cfg.docker, "rm", "-f", "-v", fwd)
+		_, _ = dockerCmd(d.cfg.docker, "rm", "-f", "-v", d.cfg.containerName)
 	}
 	nets := 0
 	if out, err := dockerCmd(d.cfg.docker, "network", "ls", "--format", "{{.Name}}"); err == nil {
