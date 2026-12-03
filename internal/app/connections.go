@@ -3,7 +3,6 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -46,7 +45,7 @@ func openManager(store secrets.Store, policy originPolicy) (*manager, error) {
 	i18n.SetLanguage(cfg.Language)
 	created, err := ensureDevice(&m.cfg, store)
 	if err != nil {
-		return nil, fmt.Errorf("cannot create this device's identity: %w", err)
+		return nil, errors.New(i18n.T("status.error.noIdentity", "error", err.Error()))
 	}
 	if _, statErr := os.Stat(configPath()); created || errors.Is(statErr, os.ErrNotExist) {
 		if err := m.saveLocked(); err != nil {
@@ -129,7 +128,7 @@ func (m *manager) language() string {
 // setLanguage keeps the choice ("" for the system's) and uses it from now on.
 func (m *manager) setLanguage(code string) error {
 	if code != "" && i18n.Normalize(code) != code {
-		return errors.New("unknown language")
+		return errors.New(i18n.T("status.error.unknownLanguage"))
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -196,9 +195,9 @@ func (m *manager) usableCount() int {
 func (m *manager) blockReason(c connection) string {
 	if err := m.policy.allowed(c.Origin); err != nil {
 		if strings.HasPrefix(c.Origin, "http://") || strings.Contains(c.Origin, "localhost") {
-			return err.Error() + " (a development origin needs --dev-origin)"
+			return i18n.T("status.blockedDev", "error", err.Error())
 		}
-		return err.Error() + " any more - remove this connection" // a provider dropped from the list
+		return i18n.T("status.blockedRemoved", "error", err.Error()) // a provider dropped from the list
 	}
 	return ""
 }
@@ -213,7 +212,7 @@ func (m *manager) apiFor(id string) (*apiClient, error) {
 			continue
 		}
 		if c.State != stateConnected {
-			return nil, errors.New("this connection is disconnected")
+			return nil, errors.New(i18n.T("status.error.disconnected"))
 		}
 		if err := m.policy.allowed(c.Origin); err != nil {
 			return nil, err
@@ -224,13 +223,13 @@ func (m *manager) apiFor(id string) (*apiClient, error) {
 		}
 		tok, err := m.secrets.Get(secretToken(id))
 		if err != nil {
-			return nil, fmt.Errorf("no token for this connection: %w", err)
+			return nil, errors.New(i18n.T("status.error.noToken", "error", err.Error()))
 		}
 		a := &apiClient{server: c.Origin, token: tok, http: sameOriginClient(c.Origin, 120*time.Second), onFilesHint: m.onHint}
 		m.clients[key] = a
 		return a, nil
 	}
-	return nil, errors.New("no such connection")
+	return nil, errors.New(i18n.T("status.error.noConnection"))
 }
 
 func (m *manager) tokenOf(id string) string {
@@ -273,7 +272,7 @@ func sameAccount(a, b connection) bool {
 // locally on an existing connection (compute switch, pause) survives a re-pairing.
 func (m *manager) upsert(c connection, token string) (connection, error) {
 	if token == "" {
-		return connection{}, errors.New("the provider sent no token")
+		return connection{}, errors.New(i18n.T("status.error.providerNoToken"))
 	}
 	if err := m.policy.allowed(c.Origin); err != nil {
 		return connection{}, err
@@ -303,7 +302,7 @@ func (m *manager) upsert(c connection, token string) (connection, error) {
 		m.cfg.Connections = append(m.cfg.Connections, c)
 	}
 	if err := m.secrets.Set(secretToken(c.ID), token); err != nil {
-		return connection{}, fmt.Errorf("cannot keep the token: %w", err)
+		return connection{}, errors.New(i18n.T("status.error.cannotKeepToken", "error", err.Error()))
 	}
 	delete(m.clients, clientKey{c.ID, c.Origin})
 	if err := m.saveLocked(); err != nil {
@@ -331,7 +330,7 @@ func (m *manager) update(id string, f func(*connection)) error {
 			return err
 		}
 	}
-	return errors.New("no such connection")
+	return errors.New(i18n.T("status.error.noConnection"))
 }
 
 func (m *manager) computeLimits() computeLimits {
@@ -429,7 +428,7 @@ func (m *manager) markDisconnected(id, why string) {
 func (m *manager) disconnect(id string) (notice string, err error) {
 	c, ok := m.get(id)
 	if !ok {
-		return "", errors.New("no such connection")
+		return "", errors.New(i18n.T("status.error.noConnection"))
 	}
 	if c.State == stateConnected && m.policy.allowed(c.Origin) == nil {
 		if a, aerr := m.apiFor(id); aerr == nil {
@@ -438,11 +437,11 @@ func (m *manager) disconnect(id string) (notice string, err error) {
 			resp, derr := a.http.Do(req)
 			switch {
 			case derr != nil:
-				notice = "The provider could not be reached; remove this computer on its website as well."
+				notice = i18n.T("status.providerUnreachable")
 			default:
 				resp.Body.Close()
 				if resp.StatusCode >= 500 {
-					notice = "The provider answered with an error; remove this computer on its website as well."
+					notice = i18n.T("status.providerError")
 				}
 			}
 		}

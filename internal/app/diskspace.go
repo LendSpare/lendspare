@@ -1,6 +1,6 @@
 package app
 
-import "fmt"
+import "github.com/LendSpare/lendspare/internal/i18n"
 
 // A warning for writable shared folders: sites fill them, so say when the disk is nearly full.
 
@@ -19,7 +19,7 @@ func (s diskSpace) low() bool {
 }
 
 func (s diskSpace) text() string {
-	return fmt.Sprintf("%s free of %s", humanSize(int64(s.Free)), humanSize(int64(s.Total)))
+	return i18n.T("status.diskFree", "free", humanSize(int64(s.Free)), "total", humanSize(int64(s.Total)))
 }
 
 // diskSpaceOf asks the system about the disk holding a folder; tests replace it.

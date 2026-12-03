@@ -205,7 +205,7 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 		return map[string]any{"ok": true}, s.app.mgr.setLanguage(strField(body, "language"))
 	}
 	if s.files == nil {
-		return nil, errors.New("shared folders could not start - see the log")
+		return nil, errT("settings.filesNotStarted")
 	}
 	st := s.files.store
 	switch r.Method + " " + r.URL.Path {
@@ -231,20 +231,20 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 		var upd shareConfig
 		raw, _ := json.Marshal(body["share"])
 		if err := json.Unmarshal(raw, &upd); err != nil {
-			return nil, errors.New("bad settings")
+			return nil, errT("settings.badSettings")
 		}
 		return st.updateShare(strField(body, "name"), upd)
 	case "POST /api/shares/remove":
 		return map[string]any{"ok": true}, st.removeShare(strField(body, "name"))
 	case "POST /api/answer":
 		if !s.files.asker.answer(strField(body, "id"), strField(body, "answer")) {
-			return nil, errors.New("that question is no longer open")
+			return nil, errT("settings.questionClosed")
 		}
 		return map[string]any{"ok": true}, nil
 	case "POST /api/sites/access":
 		mode := strField(body, "mode")
 		if mode != "" && mode != accessRead && mode != accessWrite {
-			return nil, errors.New("bad access")
+			return nil, errT("settings.badAccess")
 		}
 		return map[string]any{"ok": true}, st.setSiteAccess(strField(body, "key"), strField(body, "share"), mode)
 	case "POST /api/sites/revoke":
@@ -264,7 +264,7 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 		go restartSelf()
 		return map[string]any{"ok": true}, nil
 	}
-	return nil, errors.New("unknown action")
+	return nil, errT("settings.unknownAction")
 }
 
 func (s *settingsServer) stateJSON() map[string]any {
@@ -314,11 +314,11 @@ func typedFolderExists(p string) error {
 	fi, err := os.Stat(strings.TrimSpace(p))
 	switch {
 	case err == nil && !fi.IsDir():
-		return errors.New("that is a file - share the folder it is in")
+		return errT("folders.isFile")
 	case err == nil:
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
-		return errors.New("there is no such folder - check the path")
+		return errT("folders.noSuchFolderPath")
 	}
 	return nil // there but not readable yet (macOS privacy, permissions): share it, the card says why
 }
@@ -398,3 +398,14 @@ func restartSelf() {
 		os.Exit(0)
 	}
 }
+
+// textError is an error whose text is looked up when it is shown, so a language change
+// reaches errors that are kept in package variables or wrapped.
+type textError struct {
+	key string
+	kv  []any
+}
+
+func (e *textError) Error() string { return i18n.T(e.key, e.kv...) }
+
+func errT(key string, kv ...any) error { return &textError{key, kv} }

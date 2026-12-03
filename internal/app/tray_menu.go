@@ -3,7 +3,7 @@
 package app
 
 import (
-	"fmt"
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"os"
 )
 
@@ -34,10 +34,23 @@ func trayConnections() []trayConn {
 		case c.Paused:
 			state = "paused"
 		}
-		out = append(out, trayConn{id: c.ID, label: fmt.Sprintf("%s (%s) - %s", hostOf(c.Origin), serviceName(c.Service), state),
+		out = append(out, trayConn{id: c.ID, label: connLabel(state, hostOf(c.Origin), serviceName(c.Service)),
 			paused: c.Paused, canPause: a.mgr.usable(c)}) // a blocked connection runs nothing, so there is nothing to pause
 	}
 	return out
+}
+
+// connLabel is a connection's line in the tray menu.
+func connLabel(state, host, service string) string {
+	switch state {
+	case "disconnected":
+		return i18n.T("tray.connection.disconnected", "host", host, "service", service)
+	case "blocked":
+		return i18n.T("tray.connection.blocked", "host", host, "service", service)
+	case "paused":
+		return i18n.T("tray.connection.paused", "host", host, "service", service)
+	}
+	return i18n.T("tray.connection.connected", "host", host, "service", service)
 }
 
 // toggleConnection pauses or resumes the connection behind menu item cmd.
@@ -68,13 +81,10 @@ func sharesMenuLabel() string {
 	if a := appInst; a != nil {
 		n += a.pair.pendingCount()
 	}
-	switch n {
-	case 0:
-		return "Connections and folders..."
-	case 1:
-		return "Connections and folders... (1 waiting)"
+	if n == 0 {
+		return i18n.T("tray.shares")
 	}
-	return fmt.Sprintf("Connections and folders... (%d waiting)", n)
+	return i18n.N("tray.sharesWaiting", n)
 }
 
 func (p *pairer) pendingCount() int {

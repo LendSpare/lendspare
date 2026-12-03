@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/LendSpare/lendspare/internal/engine"
@@ -9,7 +8,7 @@ import (
 )
 
 // errNoCompute: the page is open but the compute loop has not started (first run, no tray).
-var errNoCompute = errors.New("computing has not started yet - connect to a service first")
+var errNoCompute = errT("compute.notStarted")
 
 // The image the GPU test runs nvidia-smi in: small, and with the C library nvidia-smi needs.
 const gpuTestImage = "docker.io/library/ubuntu:24.04"

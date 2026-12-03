@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/proc"
 )
 
@@ -120,7 +121,7 @@ func (c *providerClient) describe() (providerDesc, error) {
 	}
 	n, err := normalizeOrigin(d.Origin)
 	if err != nil || n != c.origin {
-		return providerDesc{}, errors.New("the provider's description names a different origin")
+		return providerDesc{}, errT("connect.originMismatch")
 	}
 	return d, nil
 }
@@ -130,12 +131,12 @@ func pairErrorText(err error) string {
 	if errors.As(err, &ae) {
 		switch ae.status {
 		case 404:
-			return "That link or code is not valid any more. Start again on the website."
+			return i18n.T("connect.linkExpired")
 		case 429:
-			return "Too many attempts. Wait a few minutes and try again."
+			return i18n.T("connect.tooManyAttempts")
 		}
 	}
-	return "Could not connect: " + err.Error()
+	return i18n.T("connect.couldNotConnect", "error", err.Error())
 }
 
 // --- deep link and code syntax ---------------------------------------------------------------
@@ -152,14 +153,14 @@ func parseDeepLink(raw string) (hostParam, intent string, err error) {
 	u, perr := url.Parse(strings.TrimSpace(raw))
 	if perr != nil || u.Scheme != "lendspare" || u.Host != "connect" || (u.Path != "" && u.Path != "/") ||
 		u.User != nil || u.Fragment != "" || u.Opaque != "" {
-		return "", "", errors.New("that is not a LendSpare connection link")
+		return "", "", errT("connect.notALink")
 	}
 	q := u.Query()
 	if len(q) != 2 || len(q["origin"]) != 1 || len(q["intent"]) != 1 {
-		return "", "", errors.New("that is not a LendSpare connection link")
+		return "", "", errT("connect.notALink")
 	}
 	if !intentRe.MatchString(q.Get("intent")) {
-		return "", "", errors.New("the link carries an invalid intent")
+		return "", "", errT("connect.badIntent")
 	}
 	return q.Get("origin"), q.Get("intent"), nil
 }
@@ -168,7 +169,7 @@ func parseDeepLink(raw string) (hostParam, intent string, err error) {
 func normalizeCode(s string) (string, error) {
 	c := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(s)))
 	if !codeRe.MatchString(c) {
-		return "", errors.New("a code has 8 letters and digits, like K7QM-2XWD")
+		return "", errT("connect.badCode")
 	}
 	return c, nil
 }
@@ -191,32 +192,32 @@ func confirmationText(host, operator, service, account string, scopes []string, 
 	if operator == "" {
 		operator = host
 	}
-	title = "Connect to " + host
-	summary = fmt.Sprintf("%s, operated by %s, asks permission to use this computer.", serviceName(service), operator)
+	title = i18n.T("connect.title", "host", host)
 	if account != "" {
-		summary += " Account: " + account + "."
+		summary = i18n.T("connect.summaryWithAccount", "service", serviceName(service), "operator", operator, "account", account)
+	} else {
+		summary = i18n.T("connect.summary", "service", serviceName(service), "operator", operator)
 	}
-	summary += " Installing LendSpare alone never shares your resources."
 	if !known || contains(scopes, scopeCompute) {
 		details = append(details,
-			"Offer computing capacity of this computer.",
-			fmt.Sprintf("Allow computing tasks from customers of the connected service and permitted partner platforms, under the terms you accepted on %s. The customer behind each task is not shown to you. A task cannot see your files, passwords or network.", termsHost),
-			"Computing stays off until you switch it on in LendSpare, and you can set limits there.",
-			"Your own use comes first: LendSpare steps aside while another program uses the GPU. Cryptocurrency mining is never permitted.",
-			"Running tasks uses power and may heat and wear your hardware. Earnings are credit in the service, not money.")
+			i18n.T("connect.computeOffer"),
+			i18n.T("connect.computeAllow", "termsHost", termsHost),
+			i18n.T("connect.computeOff"),
+			i18n.T("connect.computeOwnUse"),
+			i18n.T("connect.computePower"))
 	}
 	if !known || contains(scopes, scopeFiles) {
 		details = append(details,
-			fmt.Sprintf("Let %s use a folder on this computer.", operator),
-			"This service will reach only the folder and operations listed below. Writing, deleting and replacing files each need your separate approval.",
-			"By default the folder is read-only.",
-			"The service passes your data through sealed. It cannot read your files.",
-			"Your computer may be off or offline. Keep your own copies of anything important.")
+			i18n.T("connect.filesLet", "operator", operator),
+			i18n.T("connect.filesReach"),
+			i18n.T("connect.filesReadOnly"),
+			i18n.T("connect.filesSealed"),
+			i18n.T("connect.filesOffline"))
 	}
 	if termsURL != "" {
-		details = append(details, fmt.Sprintf("You accepted the terms on %s. You can read them at %s.", termsHost, termsURL))
+		details = append(details, i18n.T("connect.termsAccepted", "termsHost", termsHost, "termsURL", termsURL))
 	}
-	details = append(details, "You can change or remove this connection at any time in LendSpare.")
+	details = append(details, i18n.T("connect.changeAnytime"))
 	return
 }
 
@@ -285,7 +286,7 @@ func (p *pairer) add(e *pending) error {
 	defer p.mu.Unlock()
 	p.gcLocked()
 	if len(p.pend) >= maxPending {
-		return errors.New("too many connections are waiting for an answer - allow or cancel one first")
+		return errT("connect.tooManyPending")
 	}
 	e.id, e.created = randomID(), time.Now()
 	p.pend[e.id] = e
@@ -329,7 +330,7 @@ func (p *pairer) begin(kind, origin, secret string) (map[string]any, error) {
 	pc := p.client(origin)
 	desc, err := pc.describe()
 	if err != nil {
-		return nil, fmt.Errorf("%s did not answer as a LendSpare provider: %w", hostOf(origin), err)
+		return nil, fmt.Errorf("%s: %w", i18n.T("connect.notProvider", "host", hostOf(origin)), err)
 	}
 	dev := p.m.device()
 	body := map[string]any{"deviceId": dev.ID, "publicKey": dev.PublicKey, "name": p.name(), "platform": runtime.GOOS}
@@ -339,7 +340,7 @@ func (p *pairer) begin(kind, origin, secret string) (map[string]any, error) {
 		return nil, errors.New(pairErrorText(err))
 	}
 	if ans.Challenge == "" || len(ans.Scopes) == 0 {
-		return nil, errors.New("the provider's answer was incomplete")
+		return nil, errT("connect.incompleteAnswer")
 	}
 	for _, s := range ans.Scopes {
 		if s != scopeCompute && s != scopeFiles {
@@ -419,7 +420,7 @@ func (p *pairer) take(id string) (*pending, bool) {
 func (p *pairer) allow(id string) (map[string]any, error) {
 	e, ok := p.take(id)
 	if !ok {
-		return nil, errors.New("that request is no longer open")
+		return nil, errT("connect.requestClosed")
 	}
 	if e.kind == kindDevice {
 		return p.allowDevice(e)
@@ -517,9 +518,9 @@ type pairPoll struct {
 	Account      string   `json:"account"`
 }
 
-var errLinksOff = errors.New("lendspare:// links are turned off in LendSpare's settings")
+var errLinksOff = errT("connect.linksOff")
 
-var errPairExpired = errors.New("the pairing code expired before it was approved")
+var errPairExpired = errT("connect.pairExpired")
 
 func (p *pairer) allowDevice(e *pending) (map[string]any, error) {
 	p.mu.Lock()
@@ -538,7 +539,7 @@ func (p *pairer) allowDevice(e *pending) (map[string]any, error) {
 		if err != nil {
 			e.errText = pairErrorText(err)
 			if errors.Is(err, errPairExpired) {
-				e.errText = "The code expired before it was approved."
+				e.errText = i18n.T("connect.codeExpired")
 			}
 			if ctx.Err() == nil {
 				log.Printf("[connect] %s: %v", hostOf(e.origin), err)
@@ -561,7 +562,7 @@ func (p *pairer) runDevice(ctx context.Context, e *pending) (connection, provide
 	err := pc.do("POST", "/api/v1/mesh/pair", map[string]string{"name": p.name(), "platform": runtime.GOOS,
 		"deviceId": dev.ID, "publicKey": dev.PublicKey}, &start)
 	if err == nil && (start.Device == "" || start.UserCode == "") {
-		err = errors.New("the provider's answer had no code")
+		err = errT("connect.noCode")
 	}
 	if err != nil {
 		return connection{}, e.desc, err
@@ -602,7 +603,7 @@ func (p *pairer) runDevice(ctx context.Context, e *pending) (connection, provide
 		switch res.Status {
 		case "approved":
 			if res.Token == "" {
-				return connection{}, e.desc, errors.New("the provider approved but sent no token")
+				return connection{}, e.desc, errT("connect.noToken")
 			}
 			scopes := knownScopes(res.Scopes)
 			if len(scopes) == 0 {

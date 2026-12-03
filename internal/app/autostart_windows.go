@@ -3,12 +3,15 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"syscall"
 	"unsafe"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // "Start with Windows": a value under HKCU\...\Run (per user, no admin rights, the same
@@ -127,7 +130,7 @@ func setAutostart(on bool) error {
 	}
 	path := installSelf()
 	if path == "" {
-		return fmt.Errorf("cannot find this program's path")
+		return errors.New(i18n.T("status.error.noProgramPath"))
 	}
 	return writeRunValue(runValueName, `"`+path+`"`)
 }

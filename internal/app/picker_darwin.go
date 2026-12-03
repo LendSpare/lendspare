@@ -3,20 +3,21 @@
 package app
 
 import (
-	"errors"
 	"strings"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/proc"
 )
 
 // pickFolder shows the macOS folder chooser.
 func pickFolder() (string, error) {
-	out, err := proc.Command("osascript", "-e", `POSIX path of (choose folder with prompt "Choose a folder to share")`).Output()
+	out, err := proc.Command("osascript", "-e", `POSIX path of (choose folder with prompt "`+
+		strings.NewReplacer(`\`, `\`, `"`, `\"`).Replace(i18n.T("folders.pickerPrompt"))+`")`).Output()
 	if err != nil {
 		if strings.Contains(err.Error(), "exit status 1") {
 			return "", nil // cancelled
 		}
-		return "", errors.New("the folder chooser could not open - paste the path instead")
+		return "", errT("folders.chooserFailed")
 	}
 	return strings.TrimRight(strings.TrimSpace(string(out)), "/"), nil
 }

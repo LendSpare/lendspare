@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"strings"
 )
 
@@ -38,7 +37,7 @@ func (s *settingsServer) connectionsAPI(method, path string, body map[string]any
 	case "POST /api/connections/compute":
 		c, ok := a.mgr.get(strField(body, "id"))
 		if !ok || !c.has(scopeCompute) {
-			return nil, true, errors.New("this connection has no computing permission")
+			return nil, true, errT("settings.noComputePermission")
 		}
 		return map[string]any{"ok": true}, true, a.mgr.setCompute(c.ID, boolField(body, "enabled"))
 	case "POST /api/connections/disconnect":
@@ -47,10 +46,10 @@ func (s *settingsServer) connectionsAPI(method, path string, body map[string]any
 	case "POST /api/shares/grant":
 		c, ok := a.mgr.get(strField(body, "connection"))
 		if !ok || !c.has(scopeFiles) {
-			return nil, true, errors.New("this connection has no folder permission")
+			return nil, true, errT("settings.noFolderPermission")
 		}
 		if s.files == nil {
-			return nil, true, errors.New("shared folders could not start - see the log")
+			return nil, true, errT("settings.filesNotStarted")
 		}
 		return map[string]any{"ok": true}, true, s.files.store.setGrant(strField(body, "name"), c.ID, boolField(body, "granted"))
 	case "POST /api/deeplink-handler":

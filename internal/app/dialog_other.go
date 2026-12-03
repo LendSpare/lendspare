@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/proc"
 )
 
@@ -24,11 +25,11 @@ func desktopDialog(title, text, kind string) string {
 	if _, err := exec.LookPath("zenity"); err != nil {
 		return ""
 	}
-	ok, cancel, extra := "Allow", "Deny", "Decide later"
+	ok, cancel, extra := i18n.T("dialog.allow"), i18n.T("dialog.deny"), i18n.T("dialog.decideLater")
 	if kind == "conflict" {
-		ok, cancel, extra = "Replace", "Keep the file here", "Replace all from this site (10 min)"
+		ok, cancel, extra = i18n.T("dialog.replace"), i18n.T("dialog.keepFile"), i18n.T("dialog.replaceAll")
 	}
-	cmd := proc.Command("zenity", "--question", "--title=LendSpare - "+title, "--text="+text, "--ok-label="+ok,
+	cmd := proc.Command("zenity", "--question", "--title="+i18n.T("dialog.title", "title", title), "--text="+text, "--ok-label="+ok,
 		"--cancel-label="+cancel, "--extra-button="+extra, "--timeout=600", "--width=480")
 	out, err := cmd.Output()
 	switch {
@@ -57,6 +58,6 @@ func notifyDesktop(title, text string) {
 		return
 	}
 	if _, err := exec.LookPath("notify-send"); err == nil {
-		_ = proc.Command("notify-send", "--app-name=LendSpare", "LendSpare - "+title, text).Run()
+		_ = proc.Command("notify-send", "--app-name=LendSpare", i18n.T("dialog.title", "title", title), text).Run()
 	}
 }

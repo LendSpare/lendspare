@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // Serving one sealed request against the shared folders (docs/features/29-computer-files.md).
@@ -76,13 +78,29 @@ type fileEntry struct {
 // opError is an answer, not a failure of the program: it goes back sealed to the site.
 type opError struct {
 	Code    string
-	Message string
+	Message string // English, for the site
 	Extra   map[string]any
+	key     string // the catalog key of Message, for the person at this computer
+	kv      []any
 }
 
 func (e *opError) Error() string { return e.Code + ": " + e.Message }
 
 func refuse(code, msg string) *opError { return &opError{Code: code, Message: msg} }
+
+// refuseT is a refusal whose text is a catalog key: the site gets it in English, the activity
+// list shows it in the person's language.
+func refuseT(code, key string, kv ...any) *opError {
+	return &opError{Code: code, Message: i18n.TIn("en", key, kv...), key: key, kv: kv}
+}
+
+// shown is the refusal's text for the person at this computer.
+func (e *opError) shown() string {
+	if e.key == "" {
+		return e.Message
+	}
+	return i18n.T(e.key, e.kv...)
+}
 
 type filesService struct {
 	store    *filesStore
@@ -108,13 +126,13 @@ func (fsv *filesService) handle(conn string, t filesTransport, mode string, enve
 	}
 	var req opRequest
 	if err := json.Unmarshal(plain, &req); err != nil || keys.bindRequestID(req.ID) != nil {
-		return t.reply(keys.sealResponse(errorJSON(refuse("bad_request", "the request could not be read"))), true)
+		return t.reply(keys.sealResponse(errorJSON(refuseT("bad_request", "activity.badRequest"))), true)
 	}
 	if age := time.Since(time.Unix(req.TS, 0)); age > requestMaxAge || age < -requestMaxAge {
-		return t.reply(keys.sealResponse(errorJSON(refuse("too_old", "the request is too old (or the clocks disagree)"))), true)
+		return t.reply(keys.sealResponse(errorJSON(refuseT("too_old", "activity.tooOld"))), true)
 	}
 	if _, dup := fsv.seen.LoadOrStore(req.ID, time.Now()); dup {
-		return t.reply(keys.sealResponse(errorJSON(refuse("replayed", "this request was already served"))), true)
+		return t.reply(keys.sealResponse(errorJSON(refuseT("replayed", "activity.replayed"))), true)
 	}
 	fsv.forgetOld()
 	site := b64url(keys.sitePub)
@@ -131,7 +149,7 @@ func (fsv *filesService) handle(conn string, t filesTransport, mode string, enve
 	answer, done, err := fsv.serve(conn, t, keys, mode, site, &req, from)
 	entry := activityEntry{Provider: fsv.providerOf(conn), Site: siteLabel(req.Site.Name, keys.sitePub), Op: req.Op, Share: req.Share, Path: req.Path, Result: "ok", Via: via}
 	if oe := (*opError)(nil); errors.As(err, &oe) {
-		entry.Result, entry.Message = oe.Code, oe.Message
+		entry.Result, entry.Message = oe.Code, oe.shown()
 		answer, done, err = errorJSON(oe), true, nil
 	} else if err != nil {
 		// The transfer broke (the site went away, the network): still not a silent failure.
@@ -162,7 +180,7 @@ func siteLabel(name string, pub []byte) string {
 		name = name[:80]
 	}
 	if name == "" {
-		name = "a site"
+		name = i18n.T("activity.aSite")
 	}
 	return name + " (" + fingerprint(pub) + ")"
 }
@@ -193,17 +211,17 @@ func (fsv *filesService) serve(conn string, t filesTransport, keys *sessionKeys,
 	case "write", "mkdir", "delete":
 		needs = accessWrite
 	default:
-		return nil, true, refuse("bad_op", "unknown operation")
+		return nil, true, refuseT("bad_op", "activity.badOp")
 	}
 	if needs == accessWrite && mode != accessWrite {
-		return nil, true, refuse("read_only_session", "this session may only read")
+		return nil, true, refuseT("read_only_session", "activity.readOnlySession")
 	}
 	share, ok := fsv.store.shareFor(req.Share, conn)
 	if !ok || !share.Enabled {
-		return nil, true, refuse("not_shared", "this computer shares no folder by that name")
+		return nil, true, refuseT("not_shared", "activity.notShared")
 	}
 	if needs == accessWrite && !share.Writable {
-		return nil, true, refuse("read_only", "this folder is shared for reading only")
+		return nil, true, refuseT("read_only", "activity.readOnly")
 	}
 	if err := fsv.authorise(site, keys.sitePub, req, share, needs, from); err != nil {
 		return nil, true, err
@@ -244,10 +262,10 @@ func (fsv *filesService) serve(conn string, t filesTransport, keys *sessionKeys,
 		return okJSON(map[string]any{"created": rel}), true, nil
 	case "delete":
 		if !share.AllowDelete {
-			return nil, true, refuse("delete_disabled", "deleting is not allowed in this folder (the computer's settings)")
+			return nil, true, refuseT("delete_disabled", "activity.deleteDisabled")
 		}
 		if rel == "." {
-			return nil, true, refuse("bad_path", "the shared folder itself cannot be deleted")
+			return nil, true, refuseT("bad_path", "activity.badPath")
 		}
 		var size int64
 		if fi, err := root.Stat(osRel(rel)); err == nil && !fi.IsDir() {
@@ -273,7 +291,7 @@ func (fsv *filesService) authorise(site string, sitePub []byte, req *opRequest, 
 		return nil
 	}
 	if fsv.store.denied(site, share.Name) {
-		return refuse("denied", "the person at this computer did not allow this site")
+		return refuseT("denied", "activity.denied")
 	}
 	// Only a site with no access yet: what a person narrowed to reading stays that way.
 	if fsv.unsafeAutoAllow && have == "" {
@@ -284,8 +302,9 @@ func (fsv *filesService) authorise(site string, sitePub []byte, req *opRequest, 
 	}
 	q := fsv.asker.askApproval(approvalQuestion{SiteKey: site, Fingerprint: fingerprint(sitePub), SiteName: req.Site.Name,
 		Share: share.Name, Mode: needs, From: from})
-	return &opError{Code: "approval_pending", Message: "the person at this computer has been asked to allow this site; try again once they have",
-		Extra: map[string]any{"fingerprint": q.Fingerprint, "question": q.ID}}
+	e := refuseT("approval_pending", "activity.approvalPending")
+	e.Extra = map[string]any{"fingerprint": q.Fingerprint, "question": q.ID}
+	return e
 }
 
 func (fsv *filesService) listShares(site, conn string) []byte {
@@ -309,7 +328,7 @@ func cleanRel(p string, allowHidden bool) (string, error) {
 	// asked for is exactly the silent failure this must not have.
 	p = strings.ReplaceAll(p, `\`, "/")
 	if strings.ContainsAny(p, "\x00:") {
-		return "", refuse("bad_path", "that path cannot be in a shared folder")
+		return "", refuseT("bad_path", "activity.badPath2")
 	}
 	p = strings.Trim(p, "/")
 	if p == "" {
@@ -318,10 +337,10 @@ func cleanRel(p string, allowHidden bool) (string, error) {
 	clean := path.Clean(p)
 	for _, part := range strings.Split(clean, "/") {
 		if part == ".." || part == "" {
-			return "", refuse("bad_path", "that path leaves the shared folder")
+			return "", refuseT("bad_path", "activity.badPath3")
 		}
 		if strings.HasPrefix(part, ".") && !allowHidden {
-			return "", refuse("hidden", "hidden files are not shared from this folder")
+			return "", refuseT("hidden", "activity.hidden")
 		}
 	}
 	return clean, nil
@@ -332,17 +351,17 @@ func osRel(rel string) string { return filepath.FromSlash(rel) }
 func openShareRoot(share shareConfig) (*os.Root, error) {
 	switch shareState(share.Path) {
 	case "missing":
-		return nil, refuse("share_missing", "the shared folder is not there (a disk unplugged or a network share disconnected?)")
+		return nil, refuseT("share_missing", "activity.shareMissing")
 	case "offline":
-		return nil, refuse("share_offline", "the shared folder is on a network share that does not answer right now")
+		return nil, refuseT("share_offline", "activity.shareOffline")
 	case "noaccess":
-		return nil, refuse("share_noaccess", "the account this program runs as may not read the shared folder")
+		return nil, refuseT("share_noaccess", "activity.shareNoaccess")
 	case "denied":
-		msg := "this program may not read the shared folder"
+		k := "activity.shareDenied"
 		if runtime.GOOS == "darwin" {
-			msg = "macOS has not allowed this program to read the shared folder yet (Privacy & Security, Files and Folders)"
+			k = "activity.shareDeniedMac"
 		}
-		return nil, refuse("share_denied", msg)
+		return nil, refuseT("share_denied", k)
 	}
 	root, err := os.OpenRoot(share.Path)
 	if err != nil {
@@ -361,15 +380,15 @@ func quotaOf(s shareConfig) int64 {
 func ioRefusal(err error) *opError {
 	switch {
 	case isDiskFull(err):
-		return refuse("disk_full", "the disk of this computer is full")
+		return refuseT("disk_full", "activity.diskFull")
 	case errors.Is(err, fs.ErrNotExist):
-		return refuse("not_found", "no such file or folder")
+		return refuseT("not_found", "activity.notFound")
 	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EPERM):
-		return refuse("no_permission", "this program may not read or write that")
+		return refuseT("no_permission", "activity.noPermission")
 	case strings.Contains(err.Error(), "path escapes"):
-		return refuse("bad_path", "that path leaves the shared folder")
+		return refuseT("bad_path", "activity.badPath3")
 	default:
-		return refuse("io_error", "the file could not be read or written")
+		return refuseT("io_error", "activity.ioError")
 	}
 }
 
@@ -449,7 +468,7 @@ func (fsv *filesService) read(t filesTransport, keys *sessionKeys, root *os.Root
 		return ioRefusal(err)
 	}
 	if fi.IsDir() {
-		return refuse("is_directory", "that is a folder - list it, then read its files")
+		return refuseT("is_directory", "activity.isDirectory")
 	}
 	chunks := (fi.Size() + filesChunkMax - 1) / filesChunkMax
 	if chunks == 0 {
@@ -498,7 +517,7 @@ func checkWritableName(rel string, share shareConfig) error {
 	for _, part := range strings.Split(rel, "/") {
 		lower := strings.ToLower(part)
 		if programNames[lower] || programExts[strings.ToLower(path.Ext(lower))] {
-			return refuse("program_refused", "programs and scripts cannot be written into this folder (the computer's settings)")
+			return refuseT("program_refused", "activity.programRefused")
 		}
 	}
 	return nil
@@ -508,13 +527,13 @@ const askTimeout = 10 * time.Minute
 
 func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Root, share shareConfig, site, rel string, req *opRequest, from fromInfo) error {
 	if rel == "." {
-		return refuse("bad_path", "name a file to write")
+		return refuseT("bad_path", "activity.badPath4")
 	}
 	if err := checkTargetName(root, rel, share); err != nil {
 		return err
 	}
 	if req.Size < 0 {
-		return refuse("bad_request", "bad size")
+		return refuseT("bad_request", "activity.badRequest2")
 	}
 	incoming := time.Unix(req.Mtime, 0)
 	replace, err := fsv.decideConflict(t, keys, root, share, site, rel, req, incoming, from)
@@ -561,7 +580,7 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 		}
 		if written+int64(len(plain)) > req.Size {
 			cleanup()
-			return refuse("size_mismatch", "more bytes arrived than announced")
+			return refuseT("size_mismatch", "activity.sizeMismatch")
 		}
 		if _, err := f.Write(plain); err != nil {
 			cleanup()
@@ -574,7 +593,7 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 	}
 	if err := f.Close(); err != nil || written != req.Size {
 		_ = root.Remove(osRel(tmp))
-		return refuse("size_mismatch", "the file arrived incomplete")
+		return refuseT("size_mismatch", "activity.sizeMismatch2")
 	}
 	if req.Mtime > 0 {
 		_ = root.Chtimes(osRel(tmp), incoming, incoming)
@@ -582,8 +601,9 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 	// Somebody may have changed the file while it was arriving: decide again, quietly.
 	if fi, err := root.Stat(osRel(rel)); err == nil && replace == decideCreate {
 		_ = root.Remove(osRel(tmp))
-		return &opError{Code: "conflict", Message: "a file appeared there while this one was arriving",
-			Extra: map[string]any{"existingMtime": fi.ModTime().Unix(), "existingSize": fi.Size()}}
+		e := refuseT("conflict", "activity.conflictAppeared")
+		e.Extra = map[string]any{"existingMtime": fi.ModTime().Unix(), "existingSize": fi.Size()}
+		return e
 	}
 	if err := root.Rename(osRel(tmp), osRel(rel)); err != nil {
 		_ = root.Remove(osRel(tmp))
@@ -618,26 +638,27 @@ func (fsv *filesService) decideConflict(t filesTransport, keys *sessionKeys, roo
 		return 0, ioRefusal(err)
 	}
 	if fi.IsDir() {
-		return 0, refuse("is_directory", "a folder of that name is there")
+		return 0, refuseT("is_directory", "activity.isDirectory2")
 	}
 	if fi.Size() == req.Size && fi.ModTime().Unix() == req.Mtime {
 		return decideUnchanged, nil
 	}
 	conflict := func(why string) (decision, error) {
-		return 0, &opError{Code: "conflict", Message: why, Extra: map[string]any{
-			"existingMtime": fi.ModTime().Unix(), "existingSize": fi.Size()}}
+		e := refuseT("conflict", why)
+		e.Extra = map[string]any{"existingMtime": fi.ModTime().Unix(), "existingSize": fi.Size()}
+		return 0, e
 	}
 	if !incoming.After(fi.ModTime()) {
-		return conflict("the file on this computer is newer (or as new) - it was kept")
+		return conflict("activity.conflictNewer")
 	}
 	if req.OnConflict != conflictNewer {
-		return conflict("a file is already there and the site did not ask to replace it (destructive actions are not allowed for it)")
+		return conflict("activity.conflictNotAsked")
 	}
 	switch share.OnConflict {
 	case conflictNewer:
 		return decideReplace, nil
 	case conflictNever:
-		return conflict("this computer never replaces files in this folder")
+		return conflict("activity.conflictNever")
 	}
 	if fsv.asker.replaceAllActive(site, share.Name) {
 		return decideReplace, nil
@@ -650,7 +671,7 @@ func (fsv *filesService) decideConflict(t filesTransport, keys *sessionKeys, roo
 	case answerReplace, answerReplaceAll:
 		return decideReplace, nil
 	default:
-		return conflict("the person at this computer kept the existing file")
+		return conflict("activity.conflictKept")
 	}
 }
 

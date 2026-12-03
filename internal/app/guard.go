@@ -1,10 +1,10 @@
 package app
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/LendSpare/lendspare/internal/engine"
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // gpuGuard decides, from nvidia-smi samples, when the daemon steps aside: the card is too hot,
@@ -142,7 +142,7 @@ func (g *gpuGuard) observeJob(s engine.Sample, foreignMB int, now time.Time) boo
 // heatText is the status line while the card cools.
 func (g *gpuGuard) heatText() string {
 	if g.last.TempC >= 0 {
-		return fmt.Sprintf("The graphics card is hot (%d °C) - waiting for it to cool", g.last.TempC)
+		return i18n.T("guard.hot", "temp", g.last.TempC)
 	}
-	return "The graphics card is slowing itself down (heat or power) - waiting"
+	return i18n.T("guard.throttling")
 }
