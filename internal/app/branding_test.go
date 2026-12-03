@@ -11,7 +11,7 @@ import (
 // The product is LendSpare: its link scheme, its config directory and the Store package agree.
 
 func TestOnlyTheLendSpareSchemeIsALink(t *testing.T) {
-	const q = "://connect?origin=share.brainybrain.com&intent=abcdefghijklmnopqrstu"
+	const q = "://connect?origin=lendspare.com&intent=abcdefghijklmnopqrstu"
 	if _, _, err := parseDeepLink("lendspare" + q); err != nil {
 		t.Fatalf("lendspare:// must be accepted: %v", err)
 	}

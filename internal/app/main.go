@@ -28,7 +28,7 @@ var pageDaemon atomic.Pointer[daemon]
 const (
 	textReady     = "LendSpare is ready"
 	textReadyHint = "Connect from the website where you use LendSpare."
-	daemonVersion = "0.0.5"
+	daemonVersion = "1.0.0"
 )
 
 func pageStatus() map[string]any {
