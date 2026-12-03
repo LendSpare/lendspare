@@ -40,6 +40,9 @@ build linux arm64 lendspare-linux-arm64
 # from a terminal it attaches to that terminal) and NOT stripped - stripped Go binaries are a
 # well-known antivirus false-positive source.
 build windows amd64 lendspare-windows.exe "-H=windowsgui"
+# The same program as a console one, for terminals: they wait for it and it can read answers.
+# The Microsoft Store package runs it for the `lendspare` command (packaging/msix).
+build windows amd64 lendspare-windows-cli.exe "-H=windows"
 # cgo=1: the menu-bar tray (internal/app/tray_darwin.go) is Cocoa via cgo - see the note at the top.
 build darwin arm64 lendspare-macos "-s -w" 1
 build darwin amd64 lendspare-macos-amd64 "-s -w" 1

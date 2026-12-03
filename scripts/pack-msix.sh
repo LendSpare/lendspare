@@ -3,8 +3,11 @@
 # certificate of your own is needed). Runs on Windows in Git Bash / MSYS2; needs makeappx.exe
 # from the Windows SDK. Used by `make msix`, or directly:
 #
-#   scripts/pack-msix.sh [path/to/lendspare-windows.exe]      # default: dist/lendspare-windows.exe
-#   scripts/pack-msix.sh --register [exe]                 # also install it locally (Developer Mode)
+#   scripts/pack-msix.sh [gui.exe [cli.exe]]    # default: dist/lendspare-windows.exe, dist/lendspare-windows-cli.exe
+#   scripts/pack-msix.sh --register [gui.exe [cli.exe]]   # also install it locally (Developer Mode)
+#
+# The GUI build is the app (Start menu, tray, links); the console build answers the `lendspare`
+# command in a terminal, which waits for a console program and not for a GUI one.
 #
 # Configuration (environment, or an untracked scripts/msix.env). The three identity values are
 # shown in Partner Center under the app's Product management > Product identity:
@@ -28,7 +31,9 @@ die() { echo "pack-msix: $*" >&2; exit 1; }
 register=0
 if [ "${1:-}" = "--register" ]; then register=1; shift; fi
 exe="${1:-$root/dist/lendspare-windows.exe}"
+cli="${2:-$root/dist/lendspare-windows-cli.exe}"
 [ -f "$exe" ] || die "no $exe - run 'make dist' first (or pass the exe)"
+[ -f "$cli" ] || die "no $cli - run 'make dist' first (or pass the console exe)"
 
 identity="${MSIX_IDENTITY_NAME:-LendSpare.LocalTest}"
 publisher="${MSIX_PUBLISHER:-CN=LendSpare Local Test}"
@@ -53,6 +58,7 @@ layout="$root/build/msix/layout"
 rm -rf "$layout"
 mkdir -p "$layout"
 cp "$exe" "$layout/lendspare.exe"
+cp "$cli" "$layout/lendspare-cli.exe"
 cp -r "$root/packaging/msix/Assets" "$layout/Assets"
 
 manifest="$(cat "$root/packaging/msix/AppxManifest.xml.in")"

@@ -13,7 +13,7 @@ import (
 // origin and nowhere else (docs/PROTOCOL.md, "Words").
 
 // productionOrigins are the providers new connections may be made to.
-var productionOrigins = []string{"https://lendspare.com", "https://share.brainybrain.com"}
+var productionOrigins = []string{"https://lendspare.com"}
 
 // originPolicy adds the development origins given with --dev-origin to the fixed lists.
 type originPolicy struct {

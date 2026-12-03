@@ -155,10 +155,24 @@ func (m *manager) usable(c connection) bool {
 	return c.State == stateConnected && m.policy.allowed(c.Origin) == nil
 }
 
+// usableCount is how many connections can run now.
+func (m *manager) usableCount() int {
+	n := 0
+	for _, c := range m.list() {
+		if m.usable(c) {
+			n++
+		}
+	}
+	return n
+}
+
 // blockReason explains why a connection that is not disconnected still does not run.
 func (m *manager) blockReason(c connection) string {
 	if err := m.policy.allowed(c.Origin); err != nil {
-		return err.Error() + " (a development origin needs --dev-origin)"
+		if strings.HasPrefix(c.Origin, "http://") || strings.Contains(c.Origin, "localhost") {
+			return err.Error() + " (a development origin needs --dev-origin)"
+		}
+		return err.Error() + " any more - remove this connection" // a provider dropped from the list
 	}
 	return ""
 }

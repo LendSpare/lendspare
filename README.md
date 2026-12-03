@@ -27,7 +27,7 @@ computer, seeing who operates the service, its host, the service and what it ask
 - **From LendSpare**: Settings page - Connect - choose the provider, leave the code empty; you approve on the provider's
   page. Or `lendspare connect`.
 
-LendSpare talks only to providers on its allow-list: `lendspare.com` and `share.brainybrain.com`. A website never
+LendSpare talks only to providers on its allow-list: `lendspare.com`. A website never
 names a provider's address; it can only select from that list. Development origins need `--dev-origin <origin>`.
 
 A device can be connected to several providers at once. Each connection has its own token, scopes and switches, and

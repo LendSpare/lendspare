@@ -11,7 +11,7 @@ import (
 // The product is LendSpare: its link scheme, its config directory and the Store package agree.
 
 func TestOnlyTheLendSpareSchemeIsALink(t *testing.T) {
-	const q = "://connect?origin=share.brainybrain.com&intent=abcdefghijklmnopqrstu"
+	const q = "://connect?origin=lendspare.com&intent=abcdefghijklmnopqrstu"
 	if _, _, err := parseDeepLink("lendspare" + q); err != nil {
 		t.Fatalf("lendspare:// must be accepted: %v", err)
 	}
@@ -42,6 +42,8 @@ func TestMsixManifestDeclaresLendSpare(t *testing.T) {
 		`<Application Id="LendSpare" Executable="lendspare.exe"`,
 		`<uap:Protocol Name="lendspare">`,
 		`<desktop:ExecutionAlias Alias="lendspare.exe" />`,
+		// the terminal command runs the console build, which a terminal waits for
+		`Category="windows.appExecutionAlias" Executable="lendspare-cli.exe"`,
 		`TaskId="LendSpareStartup"`,
 	} {
 		if !strings.Contains(m, want) {
@@ -72,5 +74,16 @@ func TestMsixLogosHaveTheirDeclaredSizes(t *testing.T) {
 		if err != nil || cfg.Width != want[0] || cfg.Height != want[1] {
 			t.Errorf("%s: %dx%d, want %dx%d (%v)", name, cfg.Width, cfg.Height, want[0], want[1], err)
 		}
+	}
+}
+
+// pack-msix.sh copies both builds into the package; the manifest names both.
+func TestMsixPackerShipsTheConsoleBuild(t *testing.T) {
+	raw, err := os.ReadFile("../../scripts/pack-msix.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"$layout/lendspare-cli.exe"`) {
+		t.Fatal("pack-msix.sh does not put lendspare-cli.exe in the package")
 	}
 }

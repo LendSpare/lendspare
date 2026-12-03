@@ -35,7 +35,7 @@ func trayConnections() []trayConn {
 			state = "paused"
 		}
 		out = append(out, trayConn{id: c.ID, label: fmt.Sprintf("%s (%s) - %s", hostOf(c.Origin), serviceName(c.Service), state),
-			paused: c.Paused, canPause: c.State == stateConnected})
+			paused: c.Paused, canPause: a.mgr.usable(c)}) // a blocked connection runs nothing, so there is nothing to pause
 	}
 	return out
 }

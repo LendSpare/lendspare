@@ -303,14 +303,14 @@ func TestOriginAllowList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok := []string{"https://lendspare.com", "https://share.brainybrain.com", "https://LENDSPARE.com:443", "https://lendspare.com/"}
+	ok := []string{"https://lendspare.com", "https://LENDSPARE.com:443", "https://lendspare.com/"}
 	for _, o := range ok {
 		if err := pol.allowed(o); err != nil {
 			t.Errorf("%s refused: %v", o, err)
 		}
 	}
 	bad := []string{"http://lendspare.com", "https://lendspare.com:8443", "https://lendspare.com.evil.com", "https://evil.example",
-		"https://user@lendspare.com", "https://lendspare.com/path", "https://ai.artur.work", "https://share.artur.work", "", "javascript:alert(1)", "https://lendspare.com?x=1"}
+		"https://user@lendspare.com", "https://lendspare.com/path", "https://ai.artur.work", "https://share.artur.work", "https://share.brainybrain.com", "", "javascript:alert(1)", "https://lendspare.com?x=1"}
 	for _, o := range bad {
 		if pol.allowed(o) == nil {
 			t.Errorf("%q accepted", o)
@@ -322,6 +322,16 @@ func TestOriginAllowList(t *testing.T) {
 	}
 	if _, err := dev.fromParam("localhost:8080"); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestProvidersAreOnlyLendSpare(t *testing.T) {
+	pol, _ := newOriginPolicy(nil)
+	if got := pol.providers(); len(got) != 1 || got[0] != "https://lendspare.com" {
+		t.Fatalf("providers = %v", got)
+	}
+	if _, err := pol.fromParam("share.brainybrain.com"); err == nil {
+		t.Fatal("a link naming share.brainybrain.com must be refused")
 	}
 }
 
@@ -729,8 +739,8 @@ func TestStateListsConnectionsWhenThereAreSome(t *testing.T) {
 // --- small things the old tests covered ------------------------------------------------------
 
 func TestParseDeepLinkAndCode(t *testing.T) {
-	host, intent, err := parseDeepLink("lendspare://connect?origin=share.brainybrain.com&intent=abcdefghijklmnopqrstu")
-	if err != nil || host != "share.brainybrain.com" || intent != "abcdefghijklmnopqrstu" {
+	host, intent, err := parseDeepLink("lendspare://connect?origin=lendspare.com&intent=abcdefghijklmnopqrstu")
+	if err != nil || host != "lendspare.com" || intent != "abcdefghijklmnopqrstu" {
 		t.Fatalf("%q %q %v", host, intent, err)
 	}
 	if c, err := normalizeCode(" k7qm 2xwd "); err != nil || c != "K7QM2XWD" {
@@ -797,6 +807,29 @@ func TestSchedulerRotates(t *testing.T) {
 	}
 	s.served("gone")
 	if got := strings.Join(s.order(ids), ""); got != "abc" {
+		t.Fatal(got)
+	}
+}
+
+func TestBlockReasonForADroppedProvider(t *testing.T) {
+	p := newFakeProvider(t, "a")
+	m := newTestManager(t, p.origin())
+	if r := m.blockReason(connection{Origin: "https://share.brainybrain.com"}); !strings.Contains(r, "remove this connection") || strings.Contains(r, "--dev-origin") {
+		t.Fatalf("dropped provider: %q", r)
+	}
+	if r := m.blockReason(connection{Origin: "http://localhost:9"}); !strings.Contains(r, "--dev-origin") {
+		t.Fatalf("development origin: %q", r)
+	}
+}
+
+func TestIdleTextDoesNotSayConnectedWhenNothingCanRun(t *testing.T) {
+	if idleText(0, 0) != textReady {
+		t.Fatal(idleText(0, 0))
+	}
+	if got := idleText(1, 0); strings.HasPrefix(got, "Connected") {
+		t.Fatalf("only a blocked connection: %q", got)
+	}
+	if got := idleText(2, 1); got != "Connected - computing is off" {
 		t.Fatal(got)
 	}
 }

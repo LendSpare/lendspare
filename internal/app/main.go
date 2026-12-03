@@ -28,7 +28,7 @@ var pageDaemon atomic.Pointer[daemon]
 const (
 	textReady     = "LendSpare is ready"
 	textReadyHint = "Connect from the website where you use LendSpare."
-	daemonVersion = "0.0.5"
+	daemonVersion = "1.0.0"
 )
 
 func pageStatus() map[string]any {
@@ -113,6 +113,7 @@ func Main() {
 		startupLink = args[0]
 		os.Args = os.Args[:1] // continue as a normal start; the link is confirmed once up
 	} else if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		attachConsole()
 		os.Exit(runSubcommand(args[0], args[1:]))
 	}
 	cfg := config{}
@@ -155,6 +156,7 @@ func Main() {
 	}
 
 	if showVersion {
+		attachConsole()
 		fmt.Println("LendSpare", daemonVersion)
 		return
 	}
@@ -344,11 +346,7 @@ func (d *daemon) step() {
 		if d.comfyOwned && d.comfyContainerRunning() {
 			d.stopComfyContainer()
 		}
-		if len(d.mgr.list()) == 0 {
-			d.st.set(levelIdle, textReady)
-		} else {
-			d.st.set(levelIdle, "Connected - computing is off")
-		}
+		d.st.set(levelIdle, idleText(len(d.mgr.list()), d.mgr.usableCount()))
 		d.sleep()
 		return
 	}
