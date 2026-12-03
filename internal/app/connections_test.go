@@ -557,6 +557,9 @@ func TestCapabilitiesGoOnlyWhereScopeAndSwitchAllow(t *testing.T) {
 	if _, has := b.caps[0]["kinds"]; has {
 		t.Fatal("compute capabilities sent without the scope")
 	}
+	if _, has := b.caps[0]["jobDataCleanup"]; has || b.caps[0]["daemonVersion"] != daemonVersion {
+		t.Fatalf("B: %v", b.caps[0])
+	}
 	shares, _ := b.caps[0]["files"].(map[string]any)["shares"].([]any)
 	if len(shares) != 1 || shares[0].(map[string]any)["name"] != "Docs" {
 		t.Fatalf("B was told about %v", shares)
@@ -564,7 +567,7 @@ func TestCapabilitiesGoOnlyWhereScopeAndSwitchAllow(t *testing.T) {
 	// Switching compute on makes A hear about kinds; the folder grant to B stays B's.
 	_ = m.setCompute(ca.ID, true)
 	d.reportAll()
-	if len(a.caps) != 1 || a.caps[0]["kinds"] == nil {
+	if len(a.caps) != 1 || a.caps[0]["kinds"] == nil || a.caps[0]["jobDataCleanup"] == nil {
 		t.Fatalf("A after the switch: %v", a.caps)
 	}
 	if _, has := a.caps[0]["files"]; has {

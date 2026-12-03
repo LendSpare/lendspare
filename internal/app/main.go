@@ -30,7 +30,7 @@ var pageDaemon atomic.Pointer[daemon]
 const (
 	textReady     = "LendSpare is ready" // the command line's English; the tray and the page use status.ready
 	textReadyHint = "Connect from the website where you use LendSpare."
-	daemonVersion = "1.0.0"
+	daemonVersion = "1.0.1"
 )
 
 func pageStatus() map[string]any {
@@ -648,7 +648,9 @@ func (d *daemon) capsFor(c connection) (caps map[string]any, ok bool) {
 	caps = map[string]any{"daemonVersion": daemonVersion}
 	if c.has(scopeCompute) && c.Compute {
 		ok = true
-		caps["kinds"] = filterKinds(d.possibleKinds(), d.cfg.kinds)
+		kinds := filterKinds(d.possibleKinds(), d.cfg.kinds)
+		caps["kinds"] = kinds
+		caps["jobDataCleanup"] = d.jobDataCleanup(kinds)
 		caps["containers"] = engine.Available(d.cfg.docker)
 		caps["egressProxy"] = engine.EgressProxyAvailable(d.cfg.docker)
 		allowed, _ := d.gpuChoice()
@@ -668,6 +670,23 @@ func (d *daemon) capsFor(c connection) (caps map[string]any, ok bool) {
 		caps["files"] = d.files.capabilities(d.direct.addresses(), c.ID)
 	}
 	return caps, ok
+}
+
+// jobDataCleanup is which of these kinds leave no job data on this computer once a job ends
+// (a server may require it for personal data). Not llm: the owner's own model server keeps
+// what it keeps. Not comfy on the owner's own ComfyUI (--comfy-url): only the curated
+// container's files can be removed.
+func (d *daemon) jobDataCleanup(kinds []string) []string {
+	out := []string{}
+	for _, k := range kinds {
+		switch {
+		case k == "llm":
+		case k == "comfy" && !d.comfyOwned:
+		default:
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // reportAll tells each connection what it may know (POST /capabilities). A connection that is

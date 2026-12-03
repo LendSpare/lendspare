@@ -119,3 +119,18 @@ func TestLeftoverCleanupWithoutAContainerEngine(t *testing.T) {
 		t.Fatal("the job directory must go even without an engine")
 	}
 }
+
+func TestJobDataCleanupIsReportedForTheKindsWhoseDataTheAppRemoves(t *testing.T) {
+	kinds := []string{"comfy", "llm", "pipeline", "grader", "features", "tts", "asr"}
+	d := &daemon{comfyOwned: true}
+	if got := d.jobDataCleanup(kinds); !reflect.DeepEqual(got, []string{"comfy", "pipeline", "grader", "features", "tts", "asr"}) {
+		t.Fatalf("curated ComfyUI: %v", got)
+	}
+	d.comfyOwned = false // the owner's own ComfyUI (--comfy-url): its files are out of reach
+	if got := d.jobDataCleanup(kinds); !reflect.DeepEqual(got, []string{"pipeline", "grader", "features", "tts", "asr"}) {
+		t.Fatalf("own ComfyUI: %v", got)
+	}
+	if got := d.jobDataCleanup([]string{"llm"}); got == nil || len(got) != 0 {
+		t.Fatalf("llm only: %#v (an empty list, not null)", got)
+	}
+}

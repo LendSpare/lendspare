@@ -31,7 +31,7 @@ func (f *fakeLocal) post(path string, body, out any) error {
 	return f.fail
 }
 
-const cliTestState = `{"version":"1.0.0","status":"Waiting for jobs",
+const cliTestState = `{"version":"1.0.1","status":"Waiting for jobs",
  "compute":{"paused":false,"hasGPU":true,"maxTempC":83,"busyLoadPct":30,"cards":[
   {"index":0,"uuid":"GPU-aaa","name":"RTX 4090","allowed":true,"utilPct":3,"memUsedMB":512,"memTotalMB":24576,"tempC":45},
   {"index":1,"uuid":"GPU-bbb","name":"RTX 3060","allowed":false,"utilPct":97,"memUsedMB":-1,"memTotalMB":12288,"tempC":88,"throttling":true}]},
@@ -53,7 +53,7 @@ func TestCLIStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"LendSpare 1.0.0: Waiting for jobs", "Blocked by a firewall", "Computing: on",
+	for _, want := range []string{"LendSpare 1.0.1: Waiting for jobs", "Blocked by a firewall", "Computing: on",
 		"[x] 0  RTX 4090  load 3 %  memory 0.5 / 24.0 GB  45 °C", "[ ] 1  RTX 3060", "SLOWING ITSELF DOWN",
 		"c1  lendspare.com  connected  computing=off", "1 question(s) waiting"} {
 		if !strings.Contains(out, want) {
