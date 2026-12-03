@@ -157,7 +157,7 @@ func (d *daemon) runContainerJob(j *job) error {
 		return nil
 	}
 	var y *yieldError
-	if errors.As(err, &y) {
+	if errors.As(err, &y) || (err != nil && d.quitting.Load()) {
 		return err
 	}
 	if err != nil {

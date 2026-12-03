@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -141,5 +142,16 @@ func TestAFailedRemovalIsLoggedWithoutTheFileName(t *testing.T) {
 	err := &fs.PathError{Op: "unlinkat", Path: "/tmp/lendspare-job-1/task/inputs/Jane Roe CV.pdf", Err: syscall.EACCES}
 	if got := removalCause(err); !errors.Is(got, syscall.EACCES) || strings.Contains(got.Error(), "Jane") {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestAJobCutShortByQuittingIsNotReportedAsFailed(t *testing.T) {
+	fakeComfyCleanup(t, nil)
+	api := newMeshAPI(t)
+	d := &daemon{comfyURL: "http://127.0.0.1:1", http: &http.Client{}, cfg: config{jobTimeoutSec: 5}, api: api.client()}
+	d.quitting.Store(true)
+	d.process(&job{GUID: "g-1", Kind: "comfy", WorkflowJSON: `{"1":{"class_type":"SaveImage","inputs":{}}}`})
+	if got := api.last(); got != nil {
+		t.Fatalf("submitted %v", got)
 	}
 }

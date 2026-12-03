@@ -107,13 +107,18 @@ func TestTheServerCanStopAComfyJob(t *testing.T) {
 	t.Cleanup(func() { heartbeatEvery, comfyPollEvery = beat, poll })
 	comfy := slowComfy(t, false)
 	api := newMeshAPI(t)
+	api.mu.Lock()
 	api.stop = true
+	api.mu.Unlock()
 	d := &daemon{http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 30}, api: api.client()}
 	if err := d.runComfyJob(&job{GUID: "g-1", Kind: "comfy", WorkflowJSON: `{"1":{"class_type":"SaveImage","inputs":{}}}`}); err != nil {
 		t.Fatalf("a stopped job is not a failure to report: %v", err)
 	}
-	if api.beats != 1 || *stopped != 1 || api.last() != nil {
-		t.Fatalf("beats %d, stopped %d, submitted %v: the render may still run, so ComfyUI restarts", api.beats, *stopped, api.last())
+	api.mu.Lock()
+	beats := api.beats
+	api.mu.Unlock()
+	if beats != 1 || *stopped != 1 || api.last() != nil {
+		t.Fatalf("beats %d, stopped %d, submitted %v: the render may still run, so ComfyUI restarts", beats, *stopped, api.last())
 	}
 }
 

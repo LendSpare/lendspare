@@ -224,7 +224,8 @@ type daemon struct {
 	comfyOwned bool // we start/stop the curated container
 	lastLLM    time.Time
 
-	engineSwept bool // the containers earlier jobs left are gone (leftovers.go)
+	engineSwept bool        // the containers earlier jobs left are gone (leftovers.go)
+	quitting    atomic.Bool // shutdown has begun: no new ComfyUI, no report of the job it cut short
 
 	comfyCaps      *comfyCaps // last known node classes + model files (kept while the container is down)
 	serverImageRef string     // the image a connected provider says its listings need (no --image)
@@ -527,6 +528,7 @@ func (d *daemon) hourlyReports() {
 // shutdown frees the GPU, removes the data of a job that is still running (os.Exit runs no
 // deferred cleanup) and ends the process.
 func (d *daemon) shutdown() {
+	d.quitting.Store(true)
 	log.Printf("[lendspare] shutting down, freeing the GPU")
 	d.removeJobLeftovers()
 	os.Exit(0)
@@ -537,7 +539,7 @@ func (d *daemon) process(j *job) {
 	defer func() {
 		// The job's own deferred cleanup has run; the loop goes on. A panic's value can hold
 		// job data: only a runtime error's text is logged.
-		if r := recover(); r != nil {
+		if r := recover(); r != nil && !d.quitting.Load() {
 			what := fmt.Sprintf("%T", r)
 			if re, ok := r.(runtime.Error); ok {
 				what = re.Error()
@@ -554,6 +556,11 @@ func (d *daemon) process(j *job) {
 		err = d.runContainerJob(j)
 	default:
 		err = d.runComfyJob(j)
+	}
+	if err != nil && d.quitting.Load() {
+		// The quit removed what it ran on: not the job's failure. The lease runs out instead.
+		log.Printf("[lendspare] job %s cut short by quitting", short(j.GUID))
+		return
 	}
 	var y *yieldError
 	if errors.As(err, &y) {

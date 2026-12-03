@@ -36,6 +36,9 @@ func (d *daemon) comfyNetworks() (internal, public, forwarder string) {
 }
 
 func (d *daemon) startComfyContainer() {
+	if d.quitting.Load() {
+		return
+	}
 	image := d.comfyImage()
 	log.Printf("[lendspare] GPU idle — starting %s", image)
 	d.stopComfyContainer()
