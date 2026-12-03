@@ -234,6 +234,16 @@ func (c *realComfy) logsMention(s string) bool {
 	return strings.Contains(out, s)
 }
 
+// namingTheJob lists files in the container named after a job's input or output, and files
+// under ComfyUI, /tmp, /root and /var that mention one (a database, a log, a saved PNG's
+// embedded graph).
+func (c *realComfy) namingTheJob() string {
+	out, _ := realDocker("exec", c.d.cfg.containerName, "sh", "-c",
+		"find / -xdev -name '*"+realMarker+"*' 2>/dev/null; find / -xdev -name 'lendspare-image-*' 2>/dev/null; "+
+			"grep -rl -e "+realMarker+" -e lendspare-image- /opt/ComfyUI /tmp /root /var 2>/dev/null; true")
+	return out
+}
+
 func (c *realComfy) assertGone(when string) {
 	c.t.Helper()
 	if id := c.id(); id != "" {
@@ -306,9 +316,19 @@ func TestComfyRealJobsLeaveNothingBehind(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		c.t = t
 		before := c.id()
+		// Everything the container changed since its start, beyond the folders checked below.
+		diffBefore, _ := realDocker("diff", c.d.cfg.containerName)
 		if err := c.d.runComfyJob(c.job("real-ok-0001", realGraph, map[string][]byte{"image": good})); err != nil {
 			t.Fatal(err)
 		}
+		if diffAfter, _ := realDocker("diff", c.d.cfg.containerName); diffAfter != diffBefore {
+			t.Fatalf("the job changed the container's filesystem:\nbefore:\n%s\nafter:\n%s", diffBefore, diffAfter)
+		}
+		t.Logf("docker diff is the same before and after the job (%d lines)", len(strings.Fields(diffBefore))/2)
+		if out := c.namingTheJob(); out != "" {
+			t.Fatalf("files in the container still name the job: %s", out)
+		}
+		t.Log("no file in the container names the job's input or output")
 		sub := c.api.takeSubmitted()
 		if len(sub) != 1 || len(sub[0]["images"].([]any)) != 1 {
 			t.Fatalf("submitted %v", sub)
@@ -443,6 +463,11 @@ func TestComfyRealJobsLeaveNothingBehind(t *testing.T) {
 			t.Fatal("the simulated crash left nothing to clean up")
 		}
 		t.Logf("left by the crash: %v and %d prompt in history", left.paths, len(c.history()))
+		if out := c.namingTheJob(); out == "" {
+			t.Fatal("the search for files naming the job finds nothing even now")
+		} else {
+			t.Logf("files naming the job before the cleanup: %s", strings.Join(strings.Fields(out), " "))
+		}
 		c.d.removeJobLeftovers() // the next start
 		c.assertGone("after the startup cleanup")
 		c.start()
