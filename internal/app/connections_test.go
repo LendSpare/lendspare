@@ -810,3 +810,26 @@ func TestSchedulerRotates(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestBlockReasonForADroppedProvider(t *testing.T) {
+	p := newFakeProvider(t, "a")
+	m := newTestManager(t, p.origin())
+	if r := m.blockReason(connection{Origin: "https://share.brainybrain.com"}); !strings.Contains(r, "remove this connection") || strings.Contains(r, "--dev-origin") {
+		t.Fatalf("dropped provider: %q", r)
+	}
+	if r := m.blockReason(connection{Origin: "http://localhost:9"}); !strings.Contains(r, "--dev-origin") {
+		t.Fatalf("development origin: %q", r)
+	}
+}
+
+func TestIdleTextDoesNotSayConnectedWhenNothingCanRun(t *testing.T) {
+	if idleText(0, 0) != textReady {
+		t.Fatal(idleText(0, 0))
+	}
+	if got := idleText(1, 0); strings.HasPrefix(got, "Connected") {
+		t.Fatalf("only a blocked connection: %q", got)
+	}
+	if got := idleText(2, 1); got != "Connected - computing is off" {
+		t.Fatal(got)
+	}
+}

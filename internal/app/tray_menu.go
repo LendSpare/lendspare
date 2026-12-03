@@ -35,7 +35,7 @@ func trayConnections() []trayConn {
 			state = "paused"
 		}
 		out = append(out, trayConn{id: c.ID, label: fmt.Sprintf("%s (%s) - %s", hostOf(c.Origin), serviceName(c.Service), state),
-			paused: c.Paused, canPause: c.State == stateConnected})
+			paused: c.Paused, canPause: a.mgr.usable(c)}) // a blocked connection runs nothing, so there is nothing to pause
 	}
 	return out
 }
@@ -88,4 +88,16 @@ func (p *pairer) pendingCount() int {
 		}
 	}
 	return n
+}
+
+// idleText is the status while no job can be asked for: nothing connected, connections that
+// cannot run (a provider no longer allowed, or disconnected by it), or computing switched off.
+func idleText(connections, usable int) string {
+	switch {
+	case connections == 0:
+		return textReady
+	case usable == 0:
+		return "No connection can run - see Connections and folders"
+	}
+	return "Connected - computing is off"
 }

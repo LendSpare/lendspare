@@ -344,11 +344,7 @@ func (d *daemon) step() {
 		if d.comfyOwned && d.comfyContainerRunning() {
 			d.stopComfyContainer()
 		}
-		if len(d.mgr.list()) == 0 {
-			d.st.set(levelIdle, textReady)
-		} else {
-			d.st.set(levelIdle, "Connected - computing is off")
-		}
+		d.st.set(levelIdle, idleText(len(d.mgr.list()), d.mgr.usableCount()))
 		d.sleep()
 		return
 	}
