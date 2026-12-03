@@ -3,8 +3,9 @@
 package app
 
 import (
-	"github.com/LendSpare/lendspare/internal/i18n"
 	"os"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // What the tray menus show about connections, shared by the Windows and macOS front ends.

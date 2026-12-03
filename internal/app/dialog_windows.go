@@ -3,10 +3,11 @@
 package app
 
 import (
-	"github.com/LendSpare/lendspare/internal/i18n"
 	"runtime"
 	"syscall"
 	"unsafe"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // Desktop questions on Windows: a top-most message box that gives up after ten minutes (the

@@ -5,8 +5,6 @@ import (
 	"path"
 	"runtime"
 	"strings"
-
-	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // Names this computer's filesystem cannot hold, said out loud instead of failing quietly
@@ -33,16 +31,8 @@ func init() {
 	}
 }
 
-// nameProblem says why `rel` cannot be written on an OS like `goos`, or "" when it can.
-func nameProblem(rel, goos string) string {
-	k, kv := nameProblemKey(rel, goos)
-	if k == "" {
-		return ""
-	}
-	return i18n.TIn("en", k, kv...)
-}
-
-// nameProblemKey is nameProblem as a catalog key and its values, "" when the name is fine.
+// nameProblemKey says why `rel` cannot be written on an OS like `goos`, as a catalog key and its
+// values, "" when the name is fine.
 func nameProblemKey(rel, goos string) (string, []any) {
 	for _, part := range strings.Split(rel, "/") {
 		if len(part) > 255 {

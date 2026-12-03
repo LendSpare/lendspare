@@ -4,7 +4,6 @@ package app
 
 import (
 	"errors"
-	"github.com/LendSpare/lendspare/internal/i18n"
 	"log"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"unsafe"
 
 	"github.com/LendSpare/lendspare/internal/engine"
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // The Windows front end: a tray icon instead of a console. Double-click the program and it
