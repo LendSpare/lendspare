@@ -140,8 +140,8 @@ func (d *daemon) runLLMJob(j *job) error {
 func chatCompletion(client *http.Client, base, model string, payload json.RawMessage) (map[string]any, error) {
 	req := map[string]any{}
 	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &req); err != nil {
-			return nil, fmt.Errorf("bad payload: %w", err)
+		if json.Unmarshal(payload, &req) != nil {
+			return nil, fmt.Errorf("bad payload: not a JSON object") // json's message quotes the request
 		}
 	}
 	req["model"] = model
@@ -160,7 +160,7 @@ func chatCompletion(client *http.Client, base, model string, payload json.RawMes
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("local model %d: %s", resp.StatusCode, truncate(string(data), 300))
+		return nil, llmError(resp.StatusCode, data)
 	}
 	var answer map[string]any
 	if err := json.Unmarshal(data, &answer); err != nil {

@@ -39,6 +39,9 @@ const (
 
 var errStopped = errors.New("stopped by the server")
 
+// heartbeatEvery is how often a running job's lease is renewed; the answer may stop the job.
+var heartbeatEvery = time.Minute
+
 func (d *daemon) runContainerJob(j *job) error {
 	var payload map[string]any
 	_ = json.Unmarshal(j.Payload, &payload)
@@ -51,11 +54,15 @@ func (d *daemon) runContainerJob(j *job) error {
 		return err
 	}
 
-	dir, err := os.MkdirTemp(d.cfg.workDir, "lendspare-job-")
+	dir, err := os.MkdirTemp(d.cfg.workDir, jobDirPrefix)
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("[lendspare] could not remove a job directory (%v) - it is removed at the next start", removalCause(err))
+		}
+	}()
 	taskDir := filepath.Join(dir, "task")
 	outDir := filepath.Join(dir, "out")
 	for _, p := range []string{filepath.Join(taskDir, "inputs"), outDir} {
@@ -67,16 +74,17 @@ func (d *daemon) runContainerJob(j *job) error {
 	_ = os.Chmod(outDir, 0o777)
 
 	inputs := []map[string]any{}
-	for _, in := range j.Inputs {
+	for i, in := range j.Inputs {
 		name := filepath.Base(in.Name)
 		f, err := os.Create(filepath.Join(taskDir, "inputs", name))
 		if err != nil {
-			return err
+			return fmt.Errorf("input %d: cannot create its file", i+1)
 		}
 		_, err = d.api.download(in.URL, f)
 		f.Close()
 		if err != nil {
-			return fmt.Errorf("input %s: %w", name, err)
+			// By number: an input's name can be the buyer's file name.
+			return fmt.Errorf("input %d (%s): %w", i+1, safeToken(in.Role), err)
 		}
 		inputs = append(inputs, map[string]any{"name": name, "role": in.Role, "path": "/task/inputs/" + name})
 	}
@@ -100,7 +108,7 @@ func (d *daemon) runContainerJob(j *job) error {
 			"http_proxy="+proxyURL, "NO_PROXY=localhost,127.0.0.1")
 	}
 
-	name := "lendspare-job-" + short(j.GUID)
+	name := jobContainer(j)
 	args := []string{"run", "-d", "--name", name,
 		"--network", network,
 		"--memory", fmt.Sprintf("%dm", limits.memoryMB), "--cpus", fmt.Sprintf("%g", limits.cpus),
@@ -128,7 +136,7 @@ func (d *daemon) runContainerJob(j *job) error {
 	}
 	args = append(args, ref)
 
-	_ = proc.Command(d.cfg.docker, "rm", "-f", name).Run()
+	_ = proc.Command(d.cfg.docker, "rm", "-f", "-v", name).Run()
 	if out, err := proc.Command(d.cfg.docker, args...).CombinedOutput(); err != nil {
 		msg := fmt.Sprintf("docker run: %v %s", err, truncate(string(out), 300))
 		if j.Kind == "grader" {
@@ -136,7 +144,7 @@ func (d *daemon) runContainerJob(j *job) error {
 		}
 		return errors.New(msg)
 	}
-	defer func() { _ = proc.Command(d.cfg.docker, "rm", "-f", name).Run() }()
+	defer func() { _ = proc.Command(d.cfg.docker, "rm", "-f", "-v", name).Run() }()
 
 	started := time.Now()
 	if usesGPU {
@@ -149,7 +157,7 @@ func (d *daemon) runContainerJob(j *job) error {
 		return nil
 	}
 	var y *yieldError
-	if errors.As(err, &y) {
+	if errors.As(err, &y) || (err != nil && d.quitting.Load()) {
 		return err
 	}
 	if err != nil {
@@ -293,7 +301,7 @@ func (d *daemon) waitContainer(name string, j *job, usesGPU bool, timeout time.D
 			_ = proc.Command(d.cfg.docker, "kill", name).Run()
 			return 0, false, false, y
 		}
-		if time.Since(lastBeat) > time.Minute {
+		if time.Since(lastBeat) > heartbeatEvery {
 			lastBeat = time.Now()
 			if !d.api.heartbeat(guid) {
 				_ = proc.Command(d.cfg.docker, "kill", name).Run()
@@ -393,10 +401,10 @@ func setupEgress(docker, id string, hosts []string) (network, proxy string, clea
 	if err != nil {
 		return "", "", nil, err
 	}
-	network = "lendspare-net-" + id
-	proxyName := "lendspare-egress-" + id
+	network = jobNetworkPrefix + id
+	proxyName := egressProxyPrefix + id
 	cleanup = func() {
-		_ = proc.Command(docker, "rm", "-f", proxyName).Run()
+		_ = proc.Command(docker, "rm", "-f", "-v", proxyName).Run()
 		_ = proc.Command(docker, "network", "rm", network).Run()
 	}
 	cleanup()

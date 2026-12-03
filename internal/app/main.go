@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,7 +30,7 @@ var pageDaemon atomic.Pointer[daemon]
 const (
 	textReady     = "LendSpare is ready" // the command line's English; the tray and the page use status.ready
 	textReadyHint = "Connect from the website where you use LendSpare."
-	daemonVersion = "1.0.0"
+	daemonVersion = "1.0.1"
 )
 
 func pageStatus() map[string]any {
@@ -223,6 +224,9 @@ type daemon struct {
 	comfyOwned bool // we start/stop the curated container
 	lastLLM    time.Time
 
+	engineSwept bool        // the containers earlier jobs left are gone (leftovers.go)
+	quitting    atomic.Bool // shutdown has begun: no new ComfyUI, no report of the job it cut short
+
 	comfyCaps      *comfyCaps // last known node classes + model files (kept while the container is down)
 	serverImageRef string     // the image a connected provider says its listings need (no --image)
 	lastImageCheck time.Time
@@ -298,9 +302,8 @@ func (d *daemon) run() {
 		d.shutdown()
 	}()
 
-	if d.comfyOwned {
-		d.stopComfyContainer() // a leftover container holds VRAM
-	}
+	// Before any job: what earlier jobs left (and a leftover ComfyUI holds VRAM).
+	d.engineSwept = d.removeJobLeftovers()
 	d.refreshLLM()
 	d.mgr.onChange = func() { d.reportAll() }
 	if d.files != nil {
@@ -321,6 +324,10 @@ func (d *daemon) run() {
 // step is one pass of the compute loop: sweep housekeeping, then - if some connection may run
 // work now - claim at most one job, from the connection whose turn it is.
 func (d *daemon) step() {
+	if !d.engineSwept && engine.Available(d.cfg.docker) {
+		d.removeEngineLeftovers() // the engine came up after the app, as after a restart
+		d.engineSwept = true
+	}
 	conns := d.mgr.computeConns()
 	if time.Since(d.lastLLM) > 5*time.Minute && len(conns) > 0 {
 		if d.refreshLLM() {
@@ -518,17 +525,29 @@ func (d *daemon) hourlyReports() {
 	}
 }
 
-// shutdown frees the GPU and ends the process.
+// shutdown frees the GPU, removes the data of a job that is still running (os.Exit runs no
+// deferred cleanup) and ends the process.
 func (d *daemon) shutdown() {
+	d.quitting.Store(true)
 	log.Printf("[lendspare] shutting down, freeing the GPU")
-	if d.comfyOwned {
-		d.stopComfyContainer()
-	}
+	d.removeJobLeftovers()
 	os.Exit(0)
 }
 
 func (d *daemon) process(j *job) {
 	log.Printf("[lendspare] job %s (%s, %s)", short(j.GUID), j.Kind, j.Workflow)
+	defer func() {
+		// The job's own deferred cleanup has run; the loop goes on. A panic's value can hold
+		// job data: only a runtime error's text is logged.
+		if r := recover(); r != nil && !d.quitting.Load() {
+			what := fmt.Sprintf("%T", r)
+			if re, ok := r.(runtime.Error); ok {
+				what = re.Error()
+			}
+			log.Printf("[lendspare] job %s failed: internal error (%s) — reporting", short(j.GUID), what)
+			_ = d.api.submit(map[string]any{"job": j.GUID, "error": "internal error"})
+		}
+	}()
 	var err error
 	switch j.Kind {
 	case "llm":
@@ -537,6 +556,11 @@ func (d *daemon) process(j *job) {
 		err = d.runContainerJob(j)
 	default:
 		err = d.runComfyJob(j)
+	}
+	if err != nil && d.quitting.Load() {
+		// The quit removed what it ran on: not the job's failure. The lease runs out instead.
+		log.Printf("[lendspare] job %s cut short by quitting", short(j.GUID))
+		return
 	}
 	var y *yieldError
 	if errors.As(err, &y) {
@@ -631,7 +655,9 @@ func (d *daemon) capsFor(c connection) (caps map[string]any, ok bool) {
 	caps = map[string]any{"daemonVersion": daemonVersion}
 	if c.has(scopeCompute) && c.Compute {
 		ok = true
-		caps["kinds"] = filterKinds(d.possibleKinds(), d.cfg.kinds)
+		kinds := filterKinds(d.possibleKinds(), d.cfg.kinds)
+		caps["kinds"] = kinds
+		caps["jobDataCleanup"] = d.jobDataCleanup(kinds)
 		caps["containers"] = engine.Available(d.cfg.docker)
 		caps["egressProxy"] = engine.EgressProxyAvailable(d.cfg.docker)
 		allowed, _ := d.gpuChoice()
@@ -651,6 +677,23 @@ func (d *daemon) capsFor(c connection) (caps map[string]any, ok bool) {
 		caps["files"] = d.files.capabilities(d.direct.addresses(), c.ID)
 	}
 	return caps, ok
+}
+
+// jobDataCleanup is which of these kinds leave no job data on this computer once a job ends
+// (a server may require it for personal data). Not llm: the owner's own model server keeps
+// what it keeps. Not comfy on the owner's own ComfyUI (--comfy-url): only the curated
+// container's files can be removed.
+func (d *daemon) jobDataCleanup(kinds []string) []string {
+	out := []string{}
+	for _, k := range kinds {
+		switch {
+		case k == "llm":
+		case k == "comfy" && !d.comfyOwned:
+		default:
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // reportAll tells each connection what it may know (POST /capabilities). A connection that is

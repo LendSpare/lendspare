@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"testing"
@@ -27,7 +28,7 @@ func TestComfyJobLeavesNoFilesHistoryOrCacheBehind(t *testing.T) {
 	d := &daemon{http: c.Client(), comfyURL: c.URL, cfg: config{jobTimeoutSec: 5}}
 	left := &comfyJobFiles{}
 	left.add("input", "", "uploaded-image.png")
-	if _, err := d.runComfy(`{"1":{"class_type":"SaveImage","inputs":{}}}`, comfyPayload{Prompt: "x"}, nil, left); err != nil {
+	if _, err := d.runComfy("", `{"1":{"class_type":"SaveImage","inputs":{}}}`, comfyPayload{Prompt: "x"}, nil, left); err != nil {
 		t.Fatal(err)
 	}
 	d.finishComfyJob(left, false)
@@ -96,5 +97,36 @@ func TestComfyPathsCannotLeaveTheirFolder(t *testing.T) {
 		if got, good := comfyRelPath(in[0], in[1], in[2]); good {
 			t.Errorf("%v accepted as %q", in, got)
 		}
+	}
+}
+
+func TestTheServerCanStopAComfyJob(t *testing.T) {
+	_, stopped := fakeComfyCleanup(t, nil)
+	beat, poll := heartbeatEvery, comfyPollEvery
+	heartbeatEvery, comfyPollEvery = 0, 0
+	t.Cleanup(func() { heartbeatEvery, comfyPollEvery = beat, poll })
+	comfy := slowComfy(t, false)
+	api := newMeshAPI(t)
+	api.mu.Lock()
+	api.stop = true
+	api.mu.Unlock()
+	d := &daemon{http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 30}, api: api.client()}
+	if err := d.runComfyJob(&job{GUID: "g-1", Kind: "comfy", WorkflowJSON: `{"1":{"class_type":"SaveImage","inputs":{}}}`}); err != nil {
+		t.Fatalf("a stopped job is not a failure to report: %v", err)
+	}
+	api.mu.Lock()
+	beats := api.beats
+	api.mu.Unlock()
+	if beats != 1 || *stopped != 1 || api.last() != nil {
+		t.Fatalf("beats %d, stopped %d, submitted %v: the render may still run, so ComfyUI restarts", beats, *stopped, api.last())
+	}
+}
+
+func TestAPanickingJobIsReportedAndTheLoopGoesOn(t *testing.T) {
+	api := newMeshAPI(t)
+	d := &daemon{comfyURL: "http://127.0.0.1:1", cfg: config{jobTimeoutSec: 5}, api: api.client()} // no http client: the job panics
+	d.process(&job{GUID: "g-1", Kind: "comfy", WorkflowJSON: `{}`})
+	if got := fmt.Sprint(api.last()["error"]); got != "internal error" {
+		t.Fatalf("sent %q", got)
 	}
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -190,6 +191,10 @@ func (a *apiClient) download(rawURL string, w io.Writer) (int64, error) {
 	req.Header.Set("Accept", "*/*")
 	resp, err := a.http.Do(req)
 	if err != nil {
+		// Not the signed link itself (url.Error quotes it): it is a key to the buyer's file.
+		if ue := (*url.Error)(nil); errors.As(err, &ue) {
+			return 0, fmt.Errorf("download: %w", ue.Err)
+		}
 		return 0, err
 	}
 	defer resp.Body.Close()

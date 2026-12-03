@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -35,9 +36,19 @@ func (d *daemon) comfyNetworks() (internal, public, forwarder string) {
 }
 
 func (d *daemon) startComfyContainer() {
+	if d.quitting.Load() {
+		return
+	}
 	image := d.comfyImage()
 	log.Printf("[lendspare] GPU idle — starting %s", image)
 	d.stopComfyContainer()
+	_, uuids := d.gpuChoice()
+	d.comfyGPUs = gpuKey(uuids)
+	d.runComfyContainer(image, engine.GPUArgs(d.cfg.docker, uuids))
+}
+
+// runComfyContainer starts the curated container with these GPU arguments (none: the CPU).
+func (d *daemon) runComfyContainer(image string, gpuArgs []string) {
 	// Hardened run: GPU access, auto-removed, memory cap, no host mounts, no Linux
 	// capabilities beyond the default-dropped set, no privilege escalation, a process-count
 	// cap (the same hardening pipeline/grader containers get in container.go), and - unless
@@ -46,9 +57,7 @@ func (d *daemon) startComfyContainer() {
 		"run", "-d", "--name", d.cfg.containerName, "--rm",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512",
 	}
-	_, uuids := d.gpuChoice()
-	d.comfyGPUs = gpuKey(uuids)
-	args = append(args, engine.GPUArgs(d.cfg.docker, uuids)...)
+	args = append(args, gpuArgs...)
 	args = append(args, "--memory", "16g")
 	isolated := d.cfg.comfyNetwork != "bridge"
 	if isolated {
@@ -100,8 +109,8 @@ func (d *daemon) startComfyForwarder() error {
 
 func (d *daemon) stopComfyContainer() {
 	_, _, fwd := d.comfyNetworks()
-	_ = proc.Command(d.cfg.docker, "rm", "-f", fwd).Run()
-	_ = proc.Command(d.cfg.docker, "rm", "-f", d.cfg.containerName).Run()
+	_ = proc.Command(d.cfg.docker, "rm", "-f", "-v", fwd).Run()
+	_ = proc.Command(d.cfg.docker, "rm", "-f", "-v", d.cfg.containerName).Run()
 }
 
 func (d *daemon) comfyReady() bool {
@@ -114,6 +123,8 @@ func (d *daemon) comfyReady() bool {
 }
 
 // --- a comfy job -------------------------------------------------------------
+
+var comfyPollEvery = 2 * time.Second
 
 type comfyPayload struct {
 	Prompt string          `json:"prompt"`
@@ -129,14 +140,26 @@ func (d *daemon) runComfyJob(j *job) (err error) {
 	var p comfyPayload
 	_ = json.Unmarshal(j.Payload, &p)
 	left := &comfyJobFiles{}
-	defer func() { d.finishComfyJob(left, err != nil) }()
+	stopped := false
+	defer func() {
+		r := recover()
+		d.finishComfyJob(left, err != nil || stopped || r != nil)
+		if r != nil {
+			panic(r)
+		}
+	}()
 	var names map[string]string
 	if len(j.Inputs) > 0 {
 		if names, err = d.uploadInputs(j.Inputs, left); err != nil {
 			return err
 		}
 	}
-	images, err := d.runComfy(j.WorkflowJSON, p, names, left)
+	images, err := d.runComfy(j.GUID, j.WorkflowJSON, p, names, left)
+	if errors.Is(err, errStopped) {
+		stopped = true
+		log.Printf("[lendspare] job %s stopped by the server", short(j.GUID))
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -149,10 +172,12 @@ func (d *daemon) runComfyJob(j *job) (err error) {
 
 // comfyJobFiles is what one job leaves inside the long-lived ComfyUI container: its prompt in
 // ComfyUI's history and its files under input/, output/ and temp/ (paths relative to the
-// container's working directory, the ComfyUI root). None of it may outlive the job.
+// container's working directory, the ComfyUI root). None of it may outlive the job. Nor may
+// what ComfyUI logs of a graph it refuses: the values it found wrong.
 type comfyJobFiles struct {
 	promptID string
 	paths    []string
+	sent     bool // the graph went to ComfyUI
 }
 
 func (f *comfyJobFiles) add(dir, subfolder, name string) {
@@ -181,7 +206,7 @@ func comfyRelPath(dir, subfolder, name string) (string, bool) {
 var removeInComfy = func(d *daemon, paths []string) error {
 	args := append([]string{"exec", d.cfg.containerName, "rm", "-f", "--"}, paths...)
 	if out, err := proc.Command(d.cfg.docker, args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, lastLine(out))
+		return fmt.Errorf("%w%s", err, dockerMessage(out))
 	}
 	return nil
 }
@@ -190,14 +215,15 @@ var removeInComfy = func(d *daemon, paths []string) error {
 var stopComfyForCleanup = func(d *daemon) { d.stopComfyContainer() }
 
 // finishComfyJob removes the job's data from ComfyUI once the job has ended. A failed job whose
-// prompt was submitted may still be rendering, and a cleanup step may fail: in both cases the
-// container is stopped instead; it starts again when the GPU is next idle.
+// graph went to ComfyUI may still be rendering, or be quoted in ComfyUI's log, and a cleanup
+// step may fail: in each case the container is stopped instead (its log goes with it); it
+// starts again when the GPU is next idle.
 func (d *daemon) finishComfyJob(left *comfyJobFiles, failed bool) {
-	if left.promptID == "" && len(left.paths) == 0 {
+	if left.promptID == "" && len(left.paths) == 0 && !left.sent {
 		return
 	}
-	if failed && left.promptID != "" {
-		log.Printf("[lendspare] job ended with its render possibly still running - restarting ComfyUI to remove its data")
+	if failed && (left.promptID != "" || left.sent) {
+		log.Printf("[lendspare] job failed after its graph went to ComfyUI - restarting ComfyUI to remove its data")
 		stopComfyForCleanup(d)
 		return
 	}
@@ -241,8 +267,9 @@ func (d *daemon) comfyPost(endpoint string, body any) error {
 
 // runComfy fills the curated template's prompt/seed (an imported graph arrives filled in),
 // places uploaded input images, submits it to ComfyUI, waits for completion, and returns
-// the rendered PNGs.
-func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string, left *comfyJobFiles) ([][]byte, error) {
+// the rendered PNGs. While it waits it keeps the job's lease: errStopped when the server
+// wants the job stopped.
+func (d *daemon) runComfy(guid, graph string, p comfyPayload, inputs map[string]string, left *comfyJobFiles) ([][]byte, error) {
 	if graph == "" || graph == "null" {
 		return nil, fmt.Errorf("job has no workflow graph")
 	}
@@ -256,11 +283,15 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 	}
 
 	var prompt map[string]any
-	if err := decodeNumbers([]byte(graph), &prompt); err != nil {
-		return nil, fmt.Errorf("bad workflow graph after substitution: %w", err)
+	if decodeNumbers([]byte(graph), &prompt) != nil {
+		// json's message quotes a character of the graph, which holds the prompt.
+		return nil, fmt.Errorf("bad workflow graph after substitution")
 	}
 	fillPlaceholders(prompt, inputs)
 	body, _ := json.Marshal(map[string]any{"prompt": prompt, "client_id": "lendspare"})
+	if left != nil {
+		left.sent = true
+	}
 	resp, err := d.http.Post(d.comfyURL+"/prompt", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -271,15 +302,16 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("comfy /prompt %d: %s", resp.StatusCode, truncate(string(b), 300))
+		return nil, comfyPromptError(resp.StatusCode, b)
 	}
 	if err := json.Unmarshal(b, &pr); err != nil || pr.PromptID == "" {
-		return nil, fmt.Errorf("comfy /prompt: no prompt_id (%s)", truncate(string(b), 200))
+		return nil, fmt.Errorf("comfy /prompt: no prompt_id")
 	}
 	if left != nil {
 		left.promptID = pr.PromptID
 	}
 	deadline := time.Now().Add(time.Duration(d.cfg.jobTimeoutSec) * time.Second)
+	lastBeat := time.Now()
 	for time.Now().Before(deadline) {
 		imgs, done, err := d.pollHistory(pr.PromptID, left)
 		if err != nil {
@@ -288,7 +320,13 @@ func (d *daemon) runComfy(graph string, p comfyPayload, inputs map[string]string
 		if done {
 			return imgs, nil
 		}
-		time.Sleep(2 * time.Second)
+		if guid != "" && d.api != nil && time.Since(lastBeat) > heartbeatEvery {
+			lastBeat = time.Now()
+			if !d.api.heartbeat(guid) {
+				return nil, errStopped
+			}
+		}
+		time.Sleep(comfyPollEvery)
 	}
 	return nil, fmt.Errorf("comfy render timed out after %ds", d.cfg.jobTimeoutSec)
 }
@@ -301,6 +339,10 @@ func (d *daemon) pollHistory(promptID string, left *comfyJobFiles) ([][]byte, bo
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	var hist map[string]struct {
+		Status struct {
+			StatusStr string            `json:"status_str"`
+			Messages  []json.RawMessage `json:"messages"`
+		} `json:"status"`
 		Outputs map[string]struct {
 			Images []struct {
 				Filename  string `json:"filename"`
@@ -320,7 +362,7 @@ func (d *daemon) pollHistory(promptID string, left *comfyJobFiles) ([][]byte, bo
 	for _, node := range entry.Outputs {
 		for _, img := range node.Images {
 			left.add(img.Type, img.Subfolder, img.Filename)
-			if img.Type != "output" {
+			if img.Type != "output" || entry.Status.StatusStr == "error" {
 				continue
 			}
 			data, err := d.fetchImage(img.Filename, img.Subfolder, img.Type)
@@ -328,6 +370,9 @@ func (d *daemon) pollHistory(promptID string, left *comfyJobFiles) ([][]byte, bo
 				images = append(images, data)
 			}
 		}
+	}
+	if entry.Status.StatusStr == "error" {
+		return nil, true, comfyExecutionError(entry.Status.Messages)
 	}
 	return images, true, nil
 }

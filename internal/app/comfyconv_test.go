@@ -217,7 +217,7 @@ func TestTypedJobUploadsItsInputImageAndLeavesThePromptAlone(t *testing.T) {
 		`"2":{"class_type":"CLIPTextEncode","inputs":{"text":"keep {{prompt}} and {{input:image}} as typed"}},` +
 		`"3":{"class_type":"KSampler","inputs":{"seed":156680208700286}}}`
 	p := comfyPayload{Params: json.RawMessage(`{"prompt":"x"}`), Prompt: "REPLACED"}
-	images, err := d.runComfy(graph, p, names, nil)
+	images, err := d.runComfy("", graph, p, names, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestCuratedTemplateStillGetsPromptAndSeed(t *testing.T) {
 	d := &daemon{http: c.Client(), comfyURL: c.URL, cfg: config{jobTimeoutSec: 5}}
 	seed := 7
 	graph := `{"6":{"class_type":"CLIPTextEncode","inputs":{"text":"{{prompt}}"}},"13":{"class_type":"KSampler","inputs":{"seed":{{seed}}}}}`
-	if _, err := d.runComfy(graph, comfyPayload{Prompt: `a "quoted" lake`, Seed: &seed}, nil, nil); err != nil {
+	if _, err := d.runComfy("", graph, comfyPayload{Prompt: `a "quoted" lake`, Seed: &seed}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if inputsOf(c.prompt, "6")["text"] != `a "quoted" lake` || fmt.Sprint(inputsOf(c.prompt, "13")["seed"]) != "7" {
