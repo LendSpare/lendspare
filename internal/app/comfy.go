@@ -39,6 +39,13 @@ func (d *daemon) startComfyContainer() {
 	image := d.comfyImage()
 	log.Printf("[lendspare] GPU idle — starting %s", image)
 	d.stopComfyContainer()
+	_, uuids := d.gpuChoice()
+	d.comfyGPUs = gpuKey(uuids)
+	d.runComfyContainer(image, engine.GPUArgs(d.cfg.docker, uuids))
+}
+
+// runComfyContainer starts the curated container with these GPU arguments (none: the CPU).
+func (d *daemon) runComfyContainer(image string, gpuArgs []string) {
 	// Hardened run: GPU access, auto-removed, memory cap, no host mounts, no Linux
 	// capabilities beyond the default-dropped set, no privilege escalation, a process-count
 	// cap (the same hardening pipeline/grader containers get in container.go), and - unless
@@ -47,9 +54,7 @@ func (d *daemon) startComfyContainer() {
 		"run", "-d", "--name", d.cfg.containerName, "--rm",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512",
 	}
-	_, uuids := d.gpuChoice()
-	d.comfyGPUs = gpuKey(uuids)
-	args = append(args, engine.GPUArgs(d.cfg.docker, uuids)...)
+	args = append(args, gpuArgs...)
 	args = append(args, "--memory", "16g")
 	isolated := d.cfg.comfyNetwork != "bridge"
 	if isolated {
