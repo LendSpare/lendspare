@@ -60,7 +60,7 @@ func (d *daemon) runContainerJob(j *job) error {
 	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
-			log.Printf("[lendspare] could not remove a job directory (%v) - it is removed at the next start", err)
+			log.Printf("[lendspare] could not remove a job directory (%v) - it is removed at the next start", removalCause(err))
 		}
 	}()
 	taskDir := filepath.Join(dir, "task")

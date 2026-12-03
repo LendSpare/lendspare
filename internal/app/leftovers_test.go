@@ -2,10 +2,12 @@ package app
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -132,5 +134,12 @@ func TestJobDataCleanupIsReportedForTheKindsWhoseDataTheAppRemoves(t *testing.T)
 	}
 	if got := d.jobDataCleanup([]string{"llm"}); got == nil || len(got) != 0 {
 		t.Fatalf("llm only: %#v (an empty list, not null)", got)
+	}
+}
+
+func TestAFailedRemovalIsLoggedWithoutTheFileName(t *testing.T) {
+	err := &fs.PathError{Op: "unlinkat", Path: "/tmp/lendspare-job-1/task/inputs/Jane Roe CV.pdf", Err: syscall.EACCES}
+	if got := removalCause(err); !errors.Is(got, syscall.EACCES) || strings.Contains(got.Error(), "Jane") {
+		t.Fatalf("got %v", got)
 	}
 }

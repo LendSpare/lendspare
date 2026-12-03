@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -99,10 +101,19 @@ func removeJobDirs(workDir string) int {
 			continue
 		}
 		if err := os.RemoveAll(p); err != nil {
-			log.Printf("[lendspare] cannot remove a leftover job directory: %v", err)
+			log.Printf("[lendspare] cannot remove a leftover job directory: %v", removalCause(err))
 			continue
 		}
 		n++
 	}
 	return n
+}
+
+// removalCause is why a removal failed, without the path: it names the file, which can be the
+// buyer's.
+func removalCause(err error) error {
+	if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
 }
