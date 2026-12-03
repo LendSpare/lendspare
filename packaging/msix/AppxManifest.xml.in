@@ -22,7 +22,16 @@
   </Dependencies>
 
   <Resources>
+    <!-- English first (the default); the others are the app's languages (internal/i18n). -->
     <Resource Language="en-us" />
+    <Resource Language="cs" />
+    <Resource Language="de" />
+    <Resource Language="es" />
+    <Resource Language="fr" />
+    <Resource Language="it" />
+    <Resource Language="pl" />
+    <Resource Language="sk" />
+    <Resource Language="uk" />
   </Resources>
 
   <Applications>

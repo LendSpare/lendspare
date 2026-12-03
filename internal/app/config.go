@@ -60,6 +60,7 @@ type appConfig struct {
 	Connections   []connection  `json:"connections"`
 	NoDeepLink    bool          `json:"noDeepLink,omitempty"` // the person turned the lendspare:// handler off
 	Compute       computeLimits `json:"compute,omitempty"`
+	Language      string        `json:"language,omitempty"` // "" follows the system (internal/i18n)
 }
 
 // computeLimits are the owner's limits from the settings page; zero is the default (gpuGuard).

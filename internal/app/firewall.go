@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // A firewall (or the system's own rules) that refuses this program's connections shows up as a
@@ -44,8 +46,7 @@ type firewallWatch struct {
 }
 
 var firewall = &firewallWatch{blocked: map[string]time.Time{}, notify: func(host string) {
-	notifyDesktop("A firewall is blocking LendSpare",
-		"LendSpare cannot reach "+host+". Allow it in your firewall or antivirus - the settings page shows how.")
+	notifyDesktop(i18n.T("notify.firewall.title"), i18n.T("notify.firewall.text", "host", host))
 }}
 
 func (w *firewallWatch) refused(host string) {

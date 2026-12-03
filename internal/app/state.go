@@ -1,6 +1,10 @@
 package app
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
+)
 
 // What the daemon is doing right now, for whoever wants to show it (the tray icon, a log
 // line). The run loop writes it; nothing in here changes behaviour except `paused`, the
@@ -25,7 +29,7 @@ type status struct {
 	jobs   int
 }
 
-func newStatus() *status { return &status{text: "Starting", lvl: levelIdle} }
+func newStatus() *status { return &status{text: i18n.T("status.starting"), lvl: levelIdle} }
 
 func (s *status) set(l level, text string) {
 	s.mu.Lock()
@@ -58,14 +62,15 @@ func (s *status) setPaused(p bool) {
 	s.mu.Unlock()
 }
 
-// idleText is the status (every platform: the daemon sets it, the tray shows it) while no job can be asked for: nothing connected, connections that
-// cannot run (a provider no longer allowed, or disconnected by it), or computing switched off.
+// idleText is the status (every platform: the daemon sets it, the tray shows it) while no job
+// can be asked for: nothing connected, connections that cannot run (a provider no longer
+// allowed, or disconnected by it), or computing switched off.
 func idleText(connections, usable int) string {
 	switch {
 	case connections == 0:
-		return textReady
+		return i18n.T("status.ready")
 	case usable == 0:
-		return "No connection can run - see Connections and folders"
+		return i18n.T("status.noConnectionCanRun")
 	}
-	return "Connected - computing is off"
+	return i18n.T("status.computingOff")
 }

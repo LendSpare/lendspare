@@ -20,19 +20,20 @@ import (
 
 	"github.com/LendSpare/lendspare/internal/egress"
 	"github.com/LendSpare/lendspare/internal/engine"
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // What the settings page shows in its header: the running daemon's state, once there is one.
 var pageDaemon atomic.Pointer[daemon]
 
 const (
-	textReady     = "LendSpare is ready"
+	textReady     = "LendSpare is ready" // the command line's English; the tray and the page use status.ready
 	textReadyHint = "Connect from the website where you use LendSpare."
 	daemonVersion = "1.0.0"
 )
 
 func pageStatus() map[string]any {
-	out := map[string]any{"status": textReady, "hint": textReadyHint}
+	out := map[string]any{"status": i18n.T("status.ready"), "hint": i18n.T("status.readyHint")}
 	if d := pageDaemon.Load(); d != nil {
 		_, text, jobs := d.st.snapshot()
 		out["status"], out["jobs"], out["paused"] = text, jobs, d.st.isPaused()
@@ -337,7 +338,7 @@ func (d *daemon) step() {
 		if d.comfyOwned && d.comfyContainerRunning() {
 			d.stopComfyContainer() // a paused machine does not hold the owner's VRAM
 		}
-		d.st.set(levelPaused, "Paused")
+		d.st.set(levelPaused, i18n.T("status.paused"))
 		d.sleep()
 		return
 	}
@@ -354,7 +355,7 @@ func (d *daemon) step() {
 		if d.comfyOwned && d.comfyContainerRunning() {
 			d.stopComfyContainer()
 		}
-		d.st.set(levelPaused, "Outside your computing hours ("+lim.hoursText()+") - no jobs until then")
+		d.st.set(levelPaused, i18n.T("status.outsideHours", "hours", lim.hoursText()))
 		d.sleep()
 		return
 	}
@@ -391,13 +392,13 @@ func (d *daemon) step() {
 	if len(kinds) == 0 {
 		switch {
 		case busy:
-			d.st.set(levelBusy, "You are using the GPU - stepping aside")
+			d.st.set(levelBusy, i18n.T("status.stepAside"))
 		case hot:
 			d.st.set(levelBusy, d.guard.heatText())
 		case !engine.Available(d.cfg.docker) && d.llm == nil && d.comfyURL == "":
-			d.st.set(levelError, "No Docker or Podman found - see Computing in the settings")
+			d.st.set(levelError, i18n.T("status.noEngine"))
 		default:
-			d.st.set(levelIdle, "Getting ready")
+			d.st.set(levelIdle, i18n.T("status.gettingReady"))
 		}
 		d.sleep()
 		return
@@ -428,7 +429,7 @@ func (d *daemon) step() {
 			continue
 		}
 		d.sched.served(id)
-		d.st.set(levelWorking, "Working on a job")
+		d.st.set(levelWorking, i18n.T("status.working"))
 		j.conn = id
 		if d.runHook != nil {
 			d.runHook(c, j)
@@ -439,7 +440,7 @@ func (d *daemon) step() {
 		return
 	}
 	if !d.firewallStatus() {
-		d.st.set(levelIdle, "Ready - waiting for jobs")
+		d.st.set(levelIdle, i18n.T("status.readyWaiting"))
 	}
 	d.sleep()
 }
@@ -451,7 +452,7 @@ func (d *daemon) firewallStatus() bool {
 	if len(h) == 0 {
 		return false
 	}
-	d.st.set(levelError, "A firewall is blocking LendSpare from reaching "+h[0]["host"].(string)+" - see the settings")
+	d.st.set(levelError, i18n.T("status.firewall", "host", h[0]["host"].(string)))
 	return true
 }
 
@@ -541,7 +542,7 @@ func (d *daemon) process(j *job) {
 	if errors.As(err, &y) {
 		// Handed back, not failed: the server re-queues it and does not count the attempt.
 		log.Printf("[lendspare] job %s handed back: %s", short(j.GUID), y.text)
-		d.setLastYield(y.text)
+		d.setLastYield(y.shown())
 		_ = d.api.submit(map[string]any{"job": j.GUID, "error": y.text, "yield": y.reason})
 		return
 	}

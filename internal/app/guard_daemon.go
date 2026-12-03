@@ -4,13 +4,27 @@ import (
 	"time"
 
 	"github.com/LendSpare/lendspare/internal/engine"
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // yieldError ends a job the daemon hands back: the owner paused, started using the card, or
 // it is overheating. reason is what the server is told (MeshQueue::YIELD_REASONS).
-type yieldError struct{ reason, text string }
+type yieldError struct{ reason, text string } // text goes to the provider (English); shown() is for the person
 
 func (e *yieldError) Error() string { return e.text }
+
+// shown is the text for the settings page, in the person's language.
+func (e *yieldError) shown() string {
+	switch e.reason {
+	case "owner_paused":
+		return i18n.T("guard.yield.paused")
+	case "owner_busy":
+		return i18n.T("guard.yield.busy")
+	case "gpu_hot":
+		return i18n.T("guard.yield.hot")
+	}
+	return e.text
+}
 
 var (
 	yieldPaused = &yieldError{"owner_paused", "the computer's owner paused sharing"}
@@ -133,10 +147,10 @@ func (d *daemon) computeState() map[string]any {
 // setLimits applies and saves the owner's limits from the settings page.
 func (d *daemon) setLimits(l computeLimits) error {
 	if l.MaxTempC != 0 && (l.MaxTempC < 50 || l.MaxTempC > 95) {
-		return errBadLimit("temperature: 50 to 95 °C")
+		return errBadLimit(i18n.T("guard.badTemp"))
 	}
 	if l.BusyLoadPct != 0 && (l.BusyLoadPct < 5 || l.BusyLoadPct > 95) {
-		return errBadLimit("load: 5 to 95 %")
+		return errBadLimit(i18n.T("guard.badLoad"))
 	}
 	if err := d.mgr.setComputeLimits(l); err != nil {
 		return err
@@ -149,4 +163,4 @@ func (d *daemon) setLimits(l computeLimits) error {
 
 type errBadLimit string
 
-func (e errBadLimit) Error() string { return "out of range - " + string(e) }
+func (e errBadLimit) Error() string { return string(e) }

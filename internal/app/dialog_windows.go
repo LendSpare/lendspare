@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"syscall"
 	"unsafe"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // Desktop questions on Windows: a top-most message box that gives up after ten minutes (the
@@ -31,13 +33,13 @@ func desktopDialog(title, text, kind string) string {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	yes, no := answerAllow, answerDeny
-	legend := "\n\nYes = Allow    No = Deny    Cancel = decide later (Shared folders)"
+	legend := "\n\n" + i18n.T("dialog.legendAllow")
 	if kind == "conflict" {
 		yes, no = answerReplace, answerKeep
-		legend = "\n\nYes = Replace    No = Keep the file here    Cancel = decide later (Shared folders)"
+		legend = "\n\n" + i18n.T("dialog.legendConflict")
 	}
 	t, _ := syscall.UTF16PtrFromString(text + legend)
-	c, _ := syscall.UTF16PtrFromString("LendSpare - " + title)
+	c, _ := syscall.UTF16PtrFromString(i18n.T("dialog.title", "title", title))
 	r, _, _ := pMessageBoxTimeout.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)),
 		mbYesNoCancel|mbIconQuestion|mbTopmost|mbSetForeground, 0, 10*60*1000)
 	switch r {

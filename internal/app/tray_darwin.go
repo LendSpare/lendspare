@@ -10,7 +10,6 @@ package app
 import "C"
 
 import (
-	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -22,6 +21,7 @@ import (
 	"unsafe"
 
 	"github.com/LendSpare/lendspare/internal/engine"
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // The macOS front end: a menu-bar icon instead of a console, mirroring tray_windows.go - a
@@ -68,7 +68,7 @@ func runTray(cfg config) {
 	logToFile()
 	a := &trayApp{cfg: cfg, st: newStatus(), shown: -1}
 	activeTray = a
-	a.st.set(levelIdle, "Starting")
+	a.st.set(levelIdle, i18n.T("status.starting"))
 	C.lendspare_tray_init()
 	a.refresh(true)
 	a.rebuildMenu()
@@ -98,7 +98,7 @@ func (a *trayApp) refresh(force bool) {
 	}
 	a.shown, a.shownTxt = lvl, text
 	px := trayIconRGBA(lvl)
-	tip := C.CString("LendSpare - " + text)
+	tip := C.CString(i18n.T("tray.tooltip", "status", text))
 	defer C.free(unsafe.Pointer(tip))
 	C.lendspare_tray_set_icon((*C.uchar)(unsafe.Pointer(&px[0])), 32, tip)
 }
@@ -108,33 +108,33 @@ func (a *trayApp) rebuildMenu() {
 	_, text, jobs := a.st.snapshot()
 	addMenuItem(text, idStatus, false, false)
 	if jobs > 0 {
-		addMenuItem(fmt.Sprintf("Jobs done this session: %d", jobs), 0, false, false)
+		addMenuItem(i18n.T("tray.jobsDone", "n", jobs), 0, false, false)
 	}
 	conns := trayConnections()
 	if len(conns) == 0 {
-		addMenuItem("Connect from the website where you use LendSpare.", 0, false, false)
+		addMenuItem(i18n.T("status.readyHint"), 0, false, false)
 	}
 	for i, c := range conns {
 		addMenuItem(c.label, 0, false, false)
 		if c.canPause {
-			verb := "Pause "
+			item := i18n.T("tray.pauseConnection", "name", truncate(c.label, 40))
 			if c.paused {
-				verb = "Resume "
+				item = i18n.T("tray.resumeConnection", "name", truncate(c.label, 40))
 			}
-			addMenuItem(verb+truncate(c.label, 40), idConnBase+i, true, false)
+			addMenuItem(item, idConnBase+i, true, false)
 		}
 	}
 	C.lendspare_tray_add_separator()
 	if a.st.isPaused() {
-		addMenuItem("Resume sharing", idPause, true, false)
+		addMenuItem(i18n.T("tray.resumeSharing"), idPause, true, false)
 	} else {
-		addMenuItem("Pause sharing", idPause, true, false)
+		addMenuItem(i18n.T("tray.pauseSharing"), idPause, true, false)
 	}
 	addMenuItem(sharesMenuLabel(), idShares, true, false)
-	addMenuItem("Start at Login", idAutostart, true, autostartEnabled())
+	addMenuItem(i18n.T("tray.startAtLogin"), idAutostart, true, autostartEnabled())
 	C.lendspare_tray_add_separator()
-	addMenuItem("Show the log", idLog, true, false)
-	addMenuItem("Quit", idQuit, true, false)
+	addMenuItem(i18n.T("tray.showLog"), idLog, true, false)
+	addMenuItem(i18n.T("tray.quit"), idQuit, true, false)
 }
 
 func addMenuItem(label string, tag int, enabled, checked bool) {
@@ -176,7 +176,7 @@ func (a *trayApp) handle(cmd int) {
 	case idPause:
 		a.st.setPaused(!a.st.isPaused())
 		if !a.st.isPaused() {
-			a.st.set(levelIdle, "Resuming")
+			a.st.set(levelIdle, i18n.T("status.resuming"))
 		}
 		a.refresh(true)
 	case idShares:

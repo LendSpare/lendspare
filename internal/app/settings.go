@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LendSpare/lendspare/internal/i18n"
 	"github.com/LendSpare/lendspare/internal/proc"
 )
 
@@ -131,7 +132,7 @@ func (s *settingsServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(settingsHTML))
+		_, _ = w.Write([]byte(s.page()))
 		return
 	case "/health":
 		w.WriteHeader(http.StatusNoContent)
@@ -166,6 +167,19 @@ func (s *settingsServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+// page is the settings page in the language in use: its texts go in with it (no request is
+// needed before the first paint), the person's choice and the list for the language menu too.
+func (s *settingsServer) page() string {
+	lang, pref := i18n.Language(), ""
+	if s.app != nil && s.app.mgr != nil {
+		pref = s.app.mgr.language()
+	}
+	data, _ := json.Marshal(map[string]any{"lang": lang, "pref": pref, "system": i18n.Name(i18n.SystemLanguage()),
+		"langs": i18n.Supported, "msgs": i18n.Messages(lang)}) // json escapes < > &, so it cannot end the script
+	page := strings.Replace(settingsHTML, `<html lang="en">`, `<html lang="`+lang+`">`, 1)
+	return strings.Replace(page, "/*I18N*/null", string(data), 1)
+}
+
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
@@ -187,8 +201,11 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 	if out, handled, err := computeAPI(r.Method, r.URL.Path, body); handled {
 		return out, err
 	}
+	if r.Method == http.MethodPost && r.URL.Path == "/api/language" && s.app != nil && s.app.mgr != nil {
+		return map[string]any{"ok": true}, s.app.mgr.setLanguage(strField(body, "language"))
+	}
 	if s.files == nil {
-		return nil, errors.New("shared folders could not start - see the log")
+		return nil, errT("settings.filesNotStarted")
 	}
 	st := s.files.store
 	switch r.Method + " " + r.URL.Path {
@@ -214,20 +231,20 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 		var upd shareConfig
 		raw, _ := json.Marshal(body["share"])
 		if err := json.Unmarshal(raw, &upd); err != nil {
-			return nil, errors.New("bad settings")
+			return nil, errT("settings.badSettings")
 		}
 		return st.updateShare(strField(body, "name"), upd)
 	case "POST /api/shares/remove":
 		return map[string]any{"ok": true}, st.removeShare(strField(body, "name"))
 	case "POST /api/answer":
 		if !s.files.asker.answer(strField(body, "id"), strField(body, "answer")) {
-			return nil, errors.New("that question is no longer open")
+			return nil, errT("settings.questionClosed")
 		}
 		return map[string]any{"ok": true}, nil
 	case "POST /api/sites/access":
 		mode := strField(body, "mode")
 		if mode != "" && mode != accessRead && mode != accessWrite {
-			return nil, errors.New("bad access")
+			return nil, errT("settings.badAccess")
 		}
 		return map[string]any{"ok": true}, st.setSiteAccess(strField(body, "key"), strField(body, "share"), mode)
 	case "POST /api/sites/revoke":
@@ -247,7 +264,7 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 		go restartSelf()
 		return map[string]any{"ok": true}, nil
 	}
-	return nil, errors.New("unknown action")
+	return nil, errT("settings.unknownAction")
 }
 
 func (s *settingsServer) stateJSON() map[string]any {
@@ -297,11 +314,11 @@ func typedFolderExists(p string) error {
 	fi, err := os.Stat(strings.TrimSpace(p))
 	switch {
 	case err == nil && !fi.IsDir():
-		return errors.New("that is a file - share the folder it is in")
+		return errT("folders.isFile")
 	case err == nil:
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
-		return errors.New("there is no such folder - check the path")
+		return errT("folders.noSuchFolderPath")
 	}
 	return nil // there but not readable yet (macOS privacy, permissions): share it, the card says why
 }
@@ -381,3 +398,14 @@ func restartSelf() {
 		os.Exit(0)
 	}
 }
+
+// textError is an error whose text is looked up when it is shown, so a language change
+// reaches errors that are kept in package variables or wrapped.
+type textError struct {
+	key string
+	kv  []any
+}
+
+func (e *textError) Error() string { return i18n.T(e.key, e.kv...) }
+
+func errT(key string, kv ...any) error { return &textError{key, kv} }

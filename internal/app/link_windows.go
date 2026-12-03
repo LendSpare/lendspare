@@ -3,9 +3,12 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"syscall"
 	"unsafe"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // The lendspare:// URL scheme for this user only (HKCU\Software\Classes\lendspare): no admin rights,
@@ -48,7 +51,7 @@ func registerLink() error {
 	}
 	exe := installSelf()
 	if exe == "" {
-		return fmt.Errorf("cannot find this program's path")
+		return errors.New(i18n.T("status.error.noProgramPath"))
 	}
 	for _, e := range []struct{ path, name, value string }{
 		{linkKey, "", "URL:LendSpare"},

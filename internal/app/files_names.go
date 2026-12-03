@@ -31,34 +31,35 @@ func init() {
 	}
 }
 
-// nameProblem says why `rel` cannot be written on an OS like `goos`, or "" when it can.
-func nameProblem(rel, goos string) string {
+// nameProblemKey says why `rel` cannot be written on an OS like `goos`, as a catalog key and its
+// values, "" when the name is fine.
+func nameProblemKey(rel, goos string) (string, []any) {
 	for _, part := range strings.Split(rel, "/") {
 		if len(part) > 255 {
-			return "the name " + clip(part) + " is longer than 255 bytes"
+			return "activity.nameTooLong", []any{"name", clip(part)}
 		}
 		switch goos {
 		case "windows":
 			if strings.ContainsAny(part, `<>:"|?*`) || strings.IndexFunc(part, func(r rune) bool { return r < 0x20 }) >= 0 {
-				return "the name " + clip(part) + ` holds a character Windows does not allow (< > : " | ? * or a control character)`
+				return "activity.nameWinChars", []any{"name", clip(part)}
 			}
 			if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
-				return "the name " + clip(part) + " ends with a dot or a space, which Windows drops"
+				return "activity.nameDotSpace", []any{"name", clip(part)}
 			}
 			stem := strings.ToLower(strings.TrimRight(part, ". "))
 			if i := strings.Index(stem, "."); i >= 0 {
 				stem = stem[:i]
 			}
 			if windowsReserved[strings.TrimSpace(stem)] {
-				return "the name " + clip(part) + " is reserved on Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
+				return "activity.nameReserved", []any{"name", clip(part)}
 			}
 		case "darwin":
 			if strings.Contains(part, ":") {
-				return "the name " + clip(part) + " holds a colon, which macOS does not allow"
+				return "activity.nameColon", []any{"name", clip(part)}
 			}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func clip(s string) string {
@@ -95,13 +96,13 @@ func caseTwin(root *os.Root, rel string) string {
 
 // checkTargetName: everything that decides whether a name may be written here at all.
 func checkTargetName(root *os.Root, rel string, share shareConfig) error {
-	if p := nameProblem(rel, targetOS); p != "" {
-		return refuse("name_not_allowed", p)
+	if k, kv := nameProblemKey(rel, targetOS); k != "" {
+		return refuseT("name_not_allowed", k, kv...)
 	}
 	if twin := caseTwin(root, rel); twin != "" {
-		return &opError{Code: "case_collision", Message: "this computer already has " + clip(twin) +
-			", which its disk treats as the same name as " + clip(path.Base(rel)) + " - nothing was replaced",
-			Extra: map[string]any{"existingName": twin}}
+		e := refuseT("case_collision", "activity.caseCollision", "existing", clip(twin), "name", clip(path.Base(rel)))
+		e.Extra = map[string]any{"existingName": twin}
+		return e
 	}
 	return checkWritableName(rel, share)
 }
