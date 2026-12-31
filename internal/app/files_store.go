@@ -77,6 +77,7 @@ type filesStore struct {
 	path     string
 	s        filesSettings
 	onChange func() // the daemon reports what it shares again
+	onAccess func() // somebody may have lost access: interrupted uploads are looked through
 }
 
 func filesSettingsPath() string { return filepath.Join(configDir(), "files.json") }
@@ -120,6 +121,9 @@ func (st *filesStore) changed() error {
 	err := st.save()
 	if st.onChange != nil {
 		go st.onChange()
+	}
+	if st.onAccess != nil {
+		go st.onAccess()
 	}
 	return err
 }

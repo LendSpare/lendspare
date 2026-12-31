@@ -66,6 +66,12 @@ type opRequest struct {
 	Site struct {
 		Name string `json:"name"`
 	} `json:"site"`
+	// Resume is sent by a site that can go on where a transfer broke off; an answer mentions an
+	// offset only then, because an older site would send the file from its beginning regardless.
+	Resume *struct {
+		Offset int64  `json:"offset"` // read: how much of version Rev the site has
+		Rev    string `json:"rev"`    // read: the mark this computer gave; write: the site's own
+	} `json:"resume,omitempty"`
 }
 
 type fileEntry struct {
@@ -108,6 +114,7 @@ type filesService struct {
 	asker    *asker
 	activity *activityLog
 	usage    *usageTracker
+	parts    *partStore
 	provider func(conn string) string // host of a connection, for the activity log
 	seen     sync.Map                 // request id -> time, against a replayed request
 	awake    *keepAwake               // no idle sleep during a transfer; nil does nothing
@@ -151,6 +158,8 @@ func (fsv *filesService) handle(conn string, t filesTransport, mode string, enve
 	if oe := (*opError)(nil); errors.As(err, &oe) {
 		entry.Result, entry.Message = oe.Code, oe.shown()
 		answer, done, err = errorJSON(oe), true, nil
+	} else if in := (*interrupted)(nil); errors.As(err, &in) {
+		entry.Result, entry.Message = "interrupted", i18n.T("activity.interrupted")
 	} else if err != nil {
 		// The transfer broke (the site went away, the network): still not a silent failure.
 		entry.Result, entry.Message = "transfer_failed", err.Error()
@@ -173,6 +182,11 @@ func (fsv *filesService) forgetOld() {
 		return true
 	})
 }
+
+// interrupted: the line broke, and the site can go on from here later.
+type interrupted struct{ error }
+
+func (e *interrupted) Unwrap() error { return e.error }
 
 func siteLabel(name string, pub []byte) string {
 	name = strings.TrimSpace(name)
@@ -251,7 +265,7 @@ func (fsv *filesService) serve(conn string, t filesTransport, keys *sessionKeys,
 			log.Printf("[files] %s reads %s/%s into its folder %q (quota %s, %s used)", siteLabel(req.Site.Name, keys.sitePub),
 				share.Name, rel, req.Dest.Folder, humanSize(req.Dest.Quota), humanSize(req.Dest.Used))
 		}
-		return nil, true, fsv.read(t, keys, root, rel)
+		return nil, true, fsv.read(t, keys, root, rel, req)
 	case "mkdir":
 		if err := checkTargetName(root, rel, share); err != nil {
 			return nil, true, err
@@ -314,7 +328,7 @@ func (fsv *filesService) listShares(site, conn string) []byte {
 			continue
 		}
 		out = append(out, map[string]any{"name": s.Name, "writable": s.Writable, "access": fsv.store.access(site, s.Name),
-			"onConflict": s.OnConflict, "state": shareState(s.Path), "quota": quotaOf(s), "used": fsv.usage.used(s)})
+			"onConflict": s.OnConflict, "state": shareState(s.Path), "quota": quotaOf(s), "used": fsv.usedWithParts(s)})
 	}
 	return okJSON(map[string]any{"shares": out})
 }
@@ -339,7 +353,7 @@ func cleanRel(p string, allowHidden bool) (string, error) {
 		if part == ".." || part == "" {
 			return "", refuseT("bad_path", "activity.badPath3")
 		}
-		if strings.HasPrefix(part, ".") && !allowHidden {
+		if strings.HasPrefix(part, ".") && !allowHidden || partName.MatchString(part) {
 			return "", refuseT("hidden", "activity.hidden")
 		}
 	}
@@ -457,7 +471,7 @@ func (fsv *filesService) list(root *os.Root, share shareConfig, rel string, req 
 
 // --- read -------------------------------------------------------------------------------
 
-func (fsv *filesService) read(t filesTransport, keys *sessionKeys, root *os.Root, rel string) error {
+func (fsv *filesService) read(t filesTransport, keys *sessionKeys, root *os.Root, rel string, req *opRequest) error {
 	f, err := root.Open(osRel(rel))
 	if err != nil {
 		return ioRefusal(err)
@@ -470,27 +484,62 @@ func (fsv *filesService) read(t filesTransport, keys *sessionKeys, root *os.Root
 	if fi.IsDir() {
 		return refuseT("is_directory", "activity.isDirectory")
 	}
-	chunks := (fi.Size() + filesChunkMax - 1) / filesChunkMax
-	if chunks == 0 {
-		chunks = 1
+	blocks := lastBlockStart(fi.Size())/filesChunkMax + 1 // an empty file is one empty block
+	first := int64(0)
+	about := func() map[string]any {
+		return map[string]any{"size": fi.Size(), "mtime": fi.ModTime().Unix(), "chunks": blocks - first}
 	}
-	if err := t.reply(keys.sealResponse(okJSON(map[string]any{"size": fi.Size(), "mtime": fi.ModTime().Unix(),
-		"chunks": chunks})), false); err != nil {
+	version := ""
+	if req.Resume != nil {
+		version = fileIdentity(f, fi)
+		rev := fileRev(f, fi)
+		if o := req.Resume.Offset; rev != "" && req.Resume.Rev == rev && o > 0 && o%filesChunkMax == 0 && o <= lastBlockStart(fi.Size()) {
+			if _, err := f.Seek(o, io.SeekStart); err != nil {
+				return ioRefusal(err)
+			}
+			first = o / filesChunkMax
+		}
+		plain := about
+		// In every answer: the gateway keeps the latest one only.
+		about = func() map[string]any {
+			m := plain()
+			m["offset"] = first * filesChunkMax
+			if rev != "" {
+				m["rev"] = rev
+			}
+			return m
+		}
+	}
+	broke := func(err error) error {
+		if req.Resume != nil {
+			return &interrupted{err}
+		}
 		return err
 	}
+	if err := t.reply(keys.sealResponse(okJSON(about())), false); err != nil {
+		return broke(err)
+	}
 	buf := make([]byte, filesChunkMax)
-	for n := uint64(0); n < uint64(chunks); n++ {
+	for n := first; n < blocks; n++ {
 		got, err := io.ReadFull(f, buf)
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 			return err
 		}
-		last := n == uint64(chunks)-1
-		if err := t.putDown(n, keys.sealDown(n, last, buf[:got]), last); err != nil {
-			return err
+		last := n == blocks-1
+		// Sent as the session's next chunk, sealed as this block of the file: a block of another
+		// session does not open in its place.
+		if err := t.putDown(uint64(n-first), keys.sealDown(uint64(n), last, buf[:got]), last); err != nil {
+			return broke(err)
 		}
 	}
-	return t.reply(keys.sealResponse(okJSON(map[string]any{"size": fi.Size(), "mtime": fi.ModTime().Unix(),
-		"chunks": chunks, "complete": true})), true)
+	if version != "" {
+		if now, err := f.Stat(); err != nil || fileIdentity(f, now) != version {
+			return refuseT("source_changed", "activity.sourceChanged")
+		}
+	}
+	end := about()
+	end["complete"] = true
+	return t.reply(keys.sealResponse(okJSON(end)), true)
 }
 
 // --- write ------------------------------------------------------------------------------
@@ -536,77 +585,139 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 		return refuseT("bad_request", "activity.badRequest2")
 	}
 	incoming := time.Unix(req.Mtime, 0)
-	replace, err := fsv.decideConflict(t, keys, root, share, site, rel, req, incoming, from)
-	if err != nil {
-		return err
+	key := partKey{Site: site, Folder: share.Path, Rel: rel}
+	rev := ""
+	if req.Resume != nil && len(req.Resume.Rev) <= 128 {
+		rev = req.Resume.Rev
 	}
-	if replace == decideUnchanged {
-		return t.reply(keys.sealResponse(okJSON(map[string]any{"unchanged": true})), true)
-	}
+	var up upload
+	var replace decision
+	var here string // the version of the file that is here now
 	var replacing int64
-	if fi, err := root.Stat(osRel(rel)); err == nil && replace == decideReplace {
-		replacing = fi.Size()
-	}
-	if used := fsv.usage.usedNow(share); !fits(quotaOf(share), used, req.Size, replacing) {
-		return quotaRefusal(quotaOf(share), used)
-	}
-	if dir := path.Dir(rel); dir != "." {
-		if err := root.MkdirAll(osRel(dir), 0o755); err != nil {
+	for try := 0; up == nil; try++ {
+		var fi fs.FileInfo
+		fi, here = targetVersion(root, rel)
+		var byPerson bool
+		var err error
+		replace, byPerson, err = fsv.decideConflict(t, keys, root, share, site, rel, req, incoming, from,
+			rev != "" && fsv.parts.approved(key, rev, req, here))
+		if err != nil {
+			fsv.parts.removeKey(key)
+			return err
+		}
+		if replace == decideUnchanged {
+			fsv.parts.removeKey(key)
+			return t.reply(keys.sealResponse(okJSON(map[string]any{"unchanged": true})), true)
+		}
+		replacing = 0
+		if fi != nil && replace == decideReplace {
+			replacing = fi.Size()
+		}
+		if err := fsv.roomFor(share, key, req.Size, replacing); err != nil {
+			return err
+		}
+		if dir := path.Dir(rel); dir != "." {
+			if err := root.MkdirAll(osRel(dir), 0o755); err != nil {
+				return ioRefusal(err)
+			}
+		}
+		if rev == "" {
+			tmp, err := fsv.parts.temporary(root, share.Path, path.Join(path.Dir(rel), "."+path.Base(rel)+partPrefix+keysuffix(keys)))
+			if err != nil {
+				return ioRefusal(err)
+			}
+			up = tmp
+			break
+		}
+		// Every check has passed: only now may this session take the part from an older one.
+		agreed := ""
+		if byPerson {
+			agreed = here
+		}
+		part, err := fsv.parts.claim(root, key, rev, req, agreed)
+		if err != nil {
 			return ioRefusal(err)
 		}
+		if _, now := targetVersion(root, rel); now != here {
+			// The older session finished meanwhile, or somebody saved the file: decide again.
+			part.pause()
+			if try == 2 {
+				return refuseT("conflict", "activity.conflictAppeared")
+			}
+			continue
+		}
+		up = part
 	}
-	tmp := path.Join(path.Dir(rel), "."+path.Base(rel)+".lendspare-part-"+keysuffix(keys))
-	f, err := root.OpenFile(osRel(tmp), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return ioRefusal(err)
+	fsv.freeDisk(share, key, req.Size-up.offset())
+	first := up.offset() / filesChunkMax
+	ready := map[string]any{"status": "ready"}
+	if req.Resume != nil {
+		ready["offset"] = up.offset()
 	}
-	cleanup := func() { f.Close(); _ = root.Remove(osRel(tmp)) }
+	broke := func(err error) error {
+		up.pause()
+		if rev == "" {
+			return err
+		}
+		fsv.sweepParts() // the site may have lost its access meanwhile
+		return &interrupted{err}
+	}
 	// Ready: the site uploads only now, and over the path this answer came by.
-	if err := t.reply(keys.sealResponse(okJSON(map[string]any{"status": "ready"})), false); err != nil {
-		cleanup()
-		return err
+	if err := t.reply(keys.sealResponse(okJSON(ready)), false); err != nil {
+		return broke(err)
 	}
-	var written int64
 	for n := uint64(0); ; n++ {
 		data, last, err := t.nextUp(n)
 		if err != nil {
-			cleanup()
-			return err
+			return broke(err)
 		}
-		plain, err := keys.openUp(n, last, data)
+		// Sealed as this block of the file, whichever chunk of the session it is.
+		plain, err := keys.openUp(uint64(first)+n, last, data)
 		if err != nil {
-			cleanup()
+			up.drop()
 			return refuse("integrity", err.Error())
 		}
-		if written+int64(len(plain)) > req.Size {
-			cleanup()
+		if up.offset()+int64(len(plain)) > req.Size || rev != "" && !last && len(plain) != filesChunkMax {
+			up.drop()
 			return refuseT("size_mismatch", "activity.sizeMismatch")
 		}
-		if _, err := f.Write(plain); err != nil {
-			cleanup()
+		if err = up.write(plain); err != nil && isDiskFull(err) {
+			fsv.freeDisk(share, key, req.Size-up.offset())
+			err = up.write(plain)
+		}
+		if errors.Is(err, errSuperseded) {
+			return err
+		}
+		if err != nil {
+			up.drop()
 			return ioRefusal(err)
 		}
-		written += int64(len(plain))
 		if last {
 			break
 		}
 	}
-	if err := f.Close(); err != nil || written != req.Size {
-		_ = root.Remove(osRel(tmp))
+	written := up.offset()
+	if written != req.Size {
+		up.drop()
 		return refuseT("size_mismatch", "activity.sizeMismatch2")
 	}
-	if req.Mtime > 0 {
-		_ = root.Chtimes(osRel(tmp), incoming, incoming)
-	}
-	// Somebody may have changed the file while it was arriving: decide again, quietly.
-	if fi, err := root.Stat(osRel(rel)); err == nil && replace == decideCreate {
-		_ = root.Remove(osRel(tmp))
-		e := refuseT("conflict", "activity.conflictAppeared")
-		e.Extra = map[string]any{"existingMtime": fi.ModTime().Unix(), "existingSize": fi.Size()}
-		return e
-	}
-	if err := root.Rename(osRel(tmp), osRel(rel)); err != nil {
-		_ = root.Remove(osRel(tmp))
+	err := up.commit(func(tmp string) error {
+		if req.Mtime > 0 {
+			_ = root.Chtimes(osRel(tmp), incoming, incoming)
+		}
+		// Somebody may have changed the file while it was arriving: decide again, quietly. A
+		// resumed upload may have taken days, so there a file to be replaced is compared too.
+		fi, now := targetVersion(root, rel)
+		if fi != nil && (replace == decideCreate || rev != "" && now != here) {
+			e := refuseT("conflict", "activity.conflictAppeared")
+			e.Extra = map[string]any{"existingMtime": fi.ModTime().Unix(), "existingSize": fi.Size()}
+			return e
+		}
+		return root.Rename(osRel(tmp), osRel(rel))
+	})
+	if oe := (*opError)(nil); errors.As(err, &oe) {
+		return oe
+	} else if err != nil {
 		return ioRefusal(err)
 	}
 	fsv.usage.adjust(share, written-replacing)
@@ -614,6 +725,21 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 	log.Printf("[files] %s wrote %s/%s (%d bytes)", siteLabel(req.Site.Name, keys.sitePub), share.Name, rel, written)
 	return t.reply(keys.sealResponse(okJSON(map[string]any{"written": true, "replaced": replace == decideReplace,
 		"size": written})), true)
+}
+
+// targetVersion: the file that has the name now, and which version it is; nil and "" when none.
+func targetVersion(root *os.Root, rel string) (fs.FileInfo, string) {
+	fi, err := root.Stat(osRel(rel))
+	if err != nil {
+		return nil, ""
+	}
+	if f, err := root.Open(osRel(rel)); err == nil {
+		defer f.Close()
+		if fi, err := f.Stat(); err == nil {
+			return fi, fileIdentity(f, fi)
+		}
+	}
+	return fi, fmt.Sprintf("%d|%d", fi.Size(), fi.ModTime().UnixNano())
 }
 
 func keysuffix(k *sessionKeys) string { return fmt.Sprintf("%x", k.requestID[:6]) }
@@ -628,25 +754,27 @@ const (
 
 // decideConflict: create when nothing is there; the same file again is "unchanged"; otherwise
 // a newer incoming file replaces the old one only if the site may be destructive (it says
-// "newer") AND the computer agrees - its folder setting, or the person when it is "ask".
-func (fsv *filesService) decideConflict(t filesTransport, keys *sessionKeys, root *os.Root, share shareConfig, site, rel string, req *opRequest, incoming time.Time, from fromInfo) (decision, error) {
+// "newer") AND the computer agrees - its folder setting, or the person when it is "ask". The
+// second value says it was the person; `agreed` is their answer to an earlier try with the very
+// same two files, which spares them the question and nothing else.
+func (fsv *filesService) decideConflict(t filesTransport, keys *sessionKeys, root *os.Root, share shareConfig, site, rel string, req *opRequest, incoming time.Time, from fromInfo, agreed bool) (decision, bool, error) {
 	fi, err := root.Stat(osRel(rel))
 	if errors.Is(err, fs.ErrNotExist) {
-		return decideCreate, nil
+		return decideCreate, false, nil
 	}
 	if err != nil {
-		return 0, ioRefusal(err)
+		return 0, false, ioRefusal(err)
 	}
 	if fi.IsDir() {
-		return 0, refuseT("is_directory", "activity.isDirectory2")
+		return 0, false, refuseT("is_directory", "activity.isDirectory2")
 	}
 	if fi.Size() == req.Size && fi.ModTime().Unix() == req.Mtime {
-		return decideUnchanged, nil
+		return decideUnchanged, false, nil
 	}
-	conflict := func(why string) (decision, error) {
+	conflict := func(why string) (decision, bool, error) {
 		e := refuseT("conflict", why)
 		e.Extra = map[string]any{"existingMtime": fi.ModTime().Unix(), "existingSize": fi.Size()}
-		return 0, e
+		return 0, false, e
 	}
 	if !incoming.After(fi.ModTime()) {
 		return conflict("activity.conflictNewer")
@@ -656,12 +784,12 @@ func (fsv *filesService) decideConflict(t filesTransport, keys *sessionKeys, roo
 	}
 	switch share.OnConflict {
 	case conflictNewer:
-		return decideReplace, nil
+		return decideReplace, false, nil
 	case conflictNever:
 		return conflict("activity.conflictNever")
 	}
-	if fsv.asker.replaceAllActive(site, share.Name) {
-		return decideReplace, nil
+	if agreed || fsv.asker.replaceAllActive(site, share.Name) {
+		return decideReplace, true, nil
 	}
 	_ = t.reply(keys.sealResponse(okJSON(map[string]any{"status": "asking",
 		"message": "the person at this computer is asked whether to replace the file"})), false)
@@ -669,7 +797,7 @@ func (fsv *filesService) decideConflict(t filesTransport, keys *sessionKeys, roo
 		Share: share.Name, Path: rel, ExistingMtime: fi.ModTime().Unix(), ExistingSize: fi.Size(),
 		IncomingMtime: req.Mtime, IncomingSize: req.Size, From: from}, askTimeout) {
 	case answerReplace, answerReplaceAll:
-		return decideReplace, nil
+		return decideReplace, true, nil
 	default:
 		return conflict("activity.conflictKept")
 	}

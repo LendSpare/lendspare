@@ -281,7 +281,7 @@ func (s *settingsServer) stateJSON() map[string]any {
 	shares := []map[string]any{}
 	for _, sh := range snap.Shares {
 		state := shareState(sh.Path)
-		entry := map[string]any{"config": sh, "state": state, "used": s.files.usage.used(sh),
+		entry := map[string]any{"config": sh, "state": state, "used": s.files.usedWithParts(sh),
 			"writeRisk": riskyForWriting(sh.Path), "network": isNetworkVolume(sh.Path)}
 		if space := lowDisk(sh, state); space != nil {
 			entry["lowDisk"] = space

@@ -313,6 +313,7 @@ func (d *daemon) run() {
 			d.reportAll()
 		}
 		d.direct.sync(d.files.store.snapshot().Direct)
+		go d.files.cleanParts()
 		go d.runFiles()
 	}
 	d.reportAll()

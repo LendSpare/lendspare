@@ -32,7 +32,9 @@ func sharedFiles() (*filesService, error) {
 		activity := newActivityLog(activityPath())
 		activity.notify = notifyDesktop
 		filesSvc = &filesService{store: store, key: key, asker: newAsker(store, desktopDialog), activity: activity,
-			usage: newUsageTracker(), awake: newKeepAwake()}
+			usage: newUsageTracker(), parts: openPartStore(partsPath()), awake: newKeepAwake()}
+		filesSvc.usage.notAFile = filesSvc.notAFile
+		store.onAccess = filesSvc.sweepParts
 	})
 	if filesErr != nil {
 		log.Printf("[files] shared folders are off: %v", filesErr)
@@ -73,7 +75,7 @@ func (fsv *filesService) capabilities(direct []string, conn string) map[string]a
 			continue
 		}
 		shares = append(shares, map[string]any{"name": s.Name, "writable": s.Writable, "state": shareState(s.Path),
-			"quota": quotaOf(s), "used": fsv.usage.used(s)})
+			"quota": quotaOf(s), "used": fsv.usedWithParts(s)})
 	}
 	return map[string]any{"publicKey": b64url(fsv.key.PublicKey().Bytes()), "shares": shares, "direct": direct,
 		"advertised": fsv.advertised(len(direct) > 0)}
