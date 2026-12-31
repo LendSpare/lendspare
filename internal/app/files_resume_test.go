@@ -708,3 +708,28 @@ func TestPartsOnAnotherDiskAreLeftAlone(t *testing.T) {
 		t.Fatal("the part on the full disk stays")
 	}
 }
+
+func TestAnUploadWithoutAMarkReplacesThePartOfTheSameFile(t *testing.T) {
+	fsv, dir, s := resumeFiles(t)
+	data := pattern(2*block+5, 1)
+	_, _ = play(t, fsv, s, accessWrite, uploadReq("a.bin", data, "r1"), data, 0, 1, -1, nil)
+	c, err := play(t, fsv, s, accessWrite, uploadReq("a.bin", data, ""), data, 0, -1, -1, nil)
+	if err != nil || c.last(t)["written"] != true || len(partFiles(t, dir)) != 0 {
+		t.Fatalf("%v %v %v", err, c.last(t), partFiles(t, dir))
+	}
+	// One that is still being written counts toward the quota.
+	sh, _ := fsv.store.share("sqlbackups")
+	sh.QuotaBytes = 5 * block
+	_, _ = fsv.store.updateShare("sqlbackups", sh)
+	_, _ = play(t, fsv, s, accessWrite, uploadReq("b.bin", data, "r1"), data, 0, 2, -1, func(n uint64) {
+		if n == 1 {
+			for _, r := range fsv.parts.recs {
+				_ = r.owner.confirm()
+			}
+			c, _ = play(t, fsv, s, accessWrite, uploadReq("b.bin", data, ""), data, 0, -1, -1, nil)
+		}
+	})
+	if c.last(t)["error"] != "quota_exceeded" {
+		t.Fatalf("%v", c.last(t))
+	}
+}

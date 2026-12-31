@@ -613,7 +613,14 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 		if fi != nil && replace == decideReplace {
 			replacing = fi.Size()
 		}
-		if err := fsv.roomFor(share, key, req.Size, replacing); err != nil {
+		own := key
+		if rev == "" {
+			// It does not go on with the part an earlier upload of this file left: that one is
+			// over, and if it cannot go (a session still writes it) it counts like any other.
+			fsv.parts.removeKey(key)
+			own = partKey{Site: site}
+		}
+		if err := fsv.roomFor(share, own, req.Size, replacing); err != nil {
 			return err
 		}
 		if dir := path.Dir(rel); dir != "." {
