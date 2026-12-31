@@ -2,9 +2,11 @@ package app
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io"
 	"io/fs"
 	"log"
@@ -51,6 +53,7 @@ type partRec struct {
 	Size    int64     `json:"size"`
 	Mtime   int64     `json:"mtime"`
 	Offset  int64     `json:"offset"` // whole blocks, on the disk for certain
+	Sum     string    `json:"sum"`    // SHA-256 of those: a part the disk or a person damaged is not gone on with
 	Touched time.Time `json:"touched"`
 	// Replaces is the version of the file here that the person agreed to replace with this one.
 	Replaces string `json:"replaces,omitempty"`
@@ -156,12 +159,12 @@ func (ps *partStore) claim(root *os.Root, key partKey, rev string, req *opReques
 			ps.mu.Unlock()
 			return nil, err
 		}
-		p.f, p.at = f, 0
+		p.f, p.at, p.hash = f, 0, sha256.New()
 		ps.mu.Lock()
 		if !r.sameVersion(rev, req) || r.expired() {
 			r.Replaces = ""
 		}
-		r.Name, r.Rev, r.Size, r.Mtime, r.Offset, r.Touched = name, rev, req.Size, req.Mtime, 0, time.Now()
+		r.Name, r.Rev, r.Size, r.Mtime, r.Offset, r.Sum, r.Touched = name, rev, req.Size, req.Mtime, 0, "", time.Now()
 		ps.mu.Unlock()
 	}
 	ps.mu.Lock()
@@ -188,7 +191,7 @@ func (p *partFile) reopen() bool {
 	}
 	at := min(p.rec.Offset, lastBlockStart(p.rec.Size))
 	fi, err := f.Stat()
-	if err != nil || !os.SameFile(before, fi) || fi.Size() < p.rec.Offset || f.Truncate(at) != nil {
+	if err != nil || !os.SameFile(before, fi) || fi.Size() < p.rec.Offset || !p.intact(f, at) || f.Truncate(at) != nil {
 		f.Close()
 		return false
 	}
@@ -197,7 +200,26 @@ func (p *partFile) reopen() bool {
 		return false
 	}
 	p.f, p.at = f, at
+	p.ps.mu.Lock()
+	p.rec.Offset, p.rec.Sum = at, p.sum
+	p.ps.mu.Unlock()
 	return true
+}
+
+// intact: are the confirmed blocks still the bytes that were written? The sum is left as it was
+// at `at`, from where the upload goes on.
+func (p *partFile) intact(f *os.File, at int64) bool {
+	p.hash = sha256.New()
+	if _, err := io.CopyN(p.hash, f, at); err != nil {
+		return false
+	}
+	p.sum = hex.EncodeToString(p.hash.Sum(nil))
+	if at == p.rec.Offset {
+		return at == 0 || p.sum == p.rec.Sum
+	}
+	whole := sha256.New()
+	_, err := io.Copy(whole, io.NewSectionReader(f, 0, p.rec.Offset))
+	return err == nil && hex.EncodeToString(whole.Sum(nil)) == p.rec.Sum
 }
 
 // lastBlockStart: a transfer always carries at least the last block, so no offset is beyond it.
@@ -212,6 +234,8 @@ type partFile struct {
 	root *os.Root
 	f    *os.File
 	at   int64 // bytes written, confirmed or not
+	hash hash.Hash
+	sum  string // of the whole blocks written
 }
 
 func (p *partFile) offset() int64 { return p.at }
@@ -228,6 +252,10 @@ func (p *partFile) write(b []byte) error {
 		return err
 	}
 	p.at += int64(len(b))
+	p.hash.Write(b)
+	if p.at%filesChunkMax == 0 {
+		p.sum = hex.EncodeToString(p.hash.Sum(nil))
+	}
 	if p.at-p.rec.Offset >= partSyncEvery*filesChunkMax {
 		return p.confirm()
 	}
@@ -242,7 +270,7 @@ func (p *partFile) confirm() error {
 	p.ps.mu.Lock()
 	defer p.ps.mu.Unlock()
 	if at := p.at / filesChunkMax * filesChunkMax; at > p.rec.Offset {
-		p.rec.Offset, p.rec.Touched = at, time.Now()
+		p.rec.Offset, p.rec.Sum, p.rec.Touched = at, p.sum, time.Now()
 		p.ps.save()
 	}
 	return nil

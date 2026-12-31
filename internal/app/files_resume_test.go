@@ -362,6 +362,11 @@ func TestADamagedPartIsNotTrusted(t *testing.T) {
 			_, _ = f.WriteString("half a block that was never confirmed")
 			f.Close()
 		}, 2 * block},
+		"other bytes": {func(t *testing.T, p string) {
+			f, _ := os.OpenFile(p, os.O_WRONLY, 0)
+			_, _ = f.WriteAt([]byte("?"), block+7)
+			f.Close()
+		}, 0},
 		"gone":     {func(t *testing.T, p string) { _ = os.Remove(p) }, 0},
 		"a folder": {func(t *testing.T, p string) { _ = os.Remove(p); _ = os.Mkdir(p, 0o755) }, 0},
 		"a link": {func(t *testing.T, p string) {
@@ -732,4 +737,38 @@ func TestAnUploadWithoutAMarkReplacesThePartOfTheSameFile(t *testing.T) {
 	if c.last(t)["error"] != "quota_exceeded" {
 		t.Fatalf("%v", c.last(t))
 	}
+}
+
+// All of it was here when the line broke, and the last block is sent again all the same.
+func TestAWholeBlockFileThatWasAllHereGoesOnFromItsLastBlock(t *testing.T) {
+	fsv, dir, _ := resumeFiles(t)
+	data := pattern(3*block, 1)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	key := partKey{Site: "site", Folder: dir, Rel: "a.bin"}
+	or := &opRequest{Size: int64(len(data)), Mtime: 1700000000}
+	p, err := fsv.parts.claim(root, key, "r1", or, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if err := p.write(data[i*block : (i+1)*block]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.pause()
+	again, err := fsv.parts.claim(root, key, "r1", or, "")
+	if err != nil || again.offset() != 2*block {
+		t.Fatalf("%v %d", err, again.offset())
+	}
+	if err := again.write(data[2*block:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := again.commit(func(tmp string) error { return root.Rename(tmp, "a.bin") }); err != nil {
+		t.Fatal(err)
+	}
+	sameFile(t, filepath.Join(dir, "a.bin"), data)
 }
