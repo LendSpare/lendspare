@@ -681,7 +681,9 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 			up.drop()
 			return refuseT("size_mismatch", "activity.sizeMismatch")
 		}
-		if err = up.write(plain); err != nil && isDiskFull(err) {
+		// Only a block that was not written: a failed fsync after it cannot be mended by writing again.
+		at := up.offset()
+		if err = up.write(plain); err != nil && isDiskFull(err) && up.offset() == at {
 			fsv.freeDisk(share, key, req.Size-up.offset())
 			err = up.write(plain)
 		}

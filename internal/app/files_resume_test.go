@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -670,5 +671,40 @@ func TestAPartIsNotASitesFile(t *testing.T) {
 		if c.last(t)["error"] != "hidden" {
 			t.Fatalf("%s: %v", op, c.last(t))
 		}
+	}
+}
+
+func TestAFailedFsyncIsNotMendedByWritingTheBlockAgain(t *testing.T) {
+	fsv, dir, s := resumeFiles(t)
+	was := syncFile
+	t.Cleanup(func() { syncFile = was })
+	syncFile = func(*os.File) error { return syscall.ENOSPC }
+	data := pattern(partSyncEvery*block+5, 1)
+	c, err := play(t, fsv, s, accessWrite, uploadReq("a.bin", data, "r1"), data, 0, -1, -1, nil)
+	if err != nil || c.last(t)["error"] != "disk_full" {
+		t.Fatalf("%v %v", err, c.last(t))
+	}
+	if len(partFiles(t, dir)) != 0 {
+		t.Fatal("what may not be on the disk is not kept")
+	}
+}
+
+func TestPartsOnAnotherDiskAreLeftAlone(t *testing.T) {
+	fsv, dir, s := resumeFiles(t)
+	wasSpace, wasDisk := diskSpaceOf, diskOf
+	t.Cleanup(func() { diskSpaceOf, diskOf = wasSpace, wasDisk })
+	data := pattern(block+5, 1)
+	_, _ = play(t, fsv, s, accessWrite, uploadReq("a.bin", data, "r"), data, 0, 1, -1, nil)
+	diskSpaceOf = func(string) (diskSpace, bool) { return diskSpace{Free: 0, Total: 100 * block}, true }
+	here := shareConfig{Path: t.TempDir()}
+	diskOf = func(p string) string { return p }
+	fsv.freeDisk(here, partKey{}, 10)
+	if len(partFiles(t, dir)) != 1 {
+		t.Fatal("a disk of the same size is not the same disk")
+	}
+	diskOf = func(string) string { return "one" }
+	fsv.freeDisk(here, partKey{}, 10)
+	if len(partFiles(t, dir)) != 0 {
+		t.Fatal("the part on the full disk stays")
 	}
 }

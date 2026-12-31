@@ -33,3 +33,17 @@ func fileStamp(f *os.File, _ os.FileInfo) (string, time.Time) {
 	const epoch1601 = 116444736000000000
 	return number, time.Unix(0, (basic.Change-epoch1601)*100)
 }
+
+// volumeOf names the disk a folder is on, "" when unknown.
+func volumeOf(dir string) string {
+	f, err := os.Open(dir)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var info syscall.ByHandleFileInformation
+	if syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &info) != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", info.VolumeSerialNumber)
+}

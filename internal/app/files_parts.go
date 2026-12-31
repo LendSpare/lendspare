@@ -32,6 +32,12 @@ const (
 // Names of parts: this version's, and the ones older versions wrote and a killed program left.
 var partName = regexp.MustCompile(`^\.(lendspare-part-[0-9a-f]{32}|.*\.lendspare-part-[0-9a-f]{12})$`)
 
+// syncFile and diskOf are variables for the tests.
+var (
+	syncFile = (*os.File).Sync
+	diskOf   = volumeOf
+)
+
 var errSuperseded = refuseT("superseded", "activity.superseded")
 
 func partsPath() string { return filepath.Join(configDir(), "files-parts.json") }
@@ -230,7 +236,7 @@ func (p *partFile) write(b []byte) error {
 
 // confirm puts what was written safely on the disk and writes down how far that is.
 func (p *partFile) confirm() error {
-	if err := p.f.Sync(); err != nil {
+	if err := syncFile(p.f); err != nil {
 		return err
 	}
 	p.ps.mu.Lock()
@@ -277,7 +283,7 @@ func (p *partFile) commit(move func(name string) error) error {
 	if p.rec.owner != p {
 		return errSuperseded
 	}
-	err := p.f.Sync()
+	err := syncFile(p.f)
 	if cerr := p.f.Close(); err == nil {
 		err = cerr
 	}
@@ -517,14 +523,15 @@ func (fsv *filesService) freeDisk(share shareConfig, key partKey, need int64) {
 		s, ok := diskSpaceOf(share.Path)
 		return ok && s.Free >= uint64(need)
 	}
+	// Asked before the parts are locked: a network folder may take its time to answer.
 	sameDisk := map[string]bool{share.Path: true}
-	onIt := func(r *partRec) bool {
+	disk := diskOf(share.Path)
+	for _, r := range fsv.parts.idle("", func(*partRec) bool { return true }) {
 		if _, asked := sameDisk[r.Folder]; !asked {
-			s, ok := diskSpaceOf(r.Folder)
-			sameDisk[r.Folder] = ok && s.Total == space.Total
+			sameDisk[r.Folder] = disk != "" && diskOf(r.Folder) == disk
 		}
-		return r.partKey != key && sameDisk[r.Folder]
 	}
+	onIt := func(r *partRec) bool { return r.partKey != key && sameDisk[r.Folder] }
 	fsv.parts.makeRoom(fsv.parts.idle(key.Site, onIt), need-int64(space.Free), enough)
 }
 
