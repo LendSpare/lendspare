@@ -48,6 +48,7 @@ type partKey struct{ Site, Folder, Rel string }
 
 type partRec struct {
 	partKey
+	Conn    string    `json:"conn"` // the connection the site came by last
 	Name    string    `json:"name"` // its path in the folder
 	Rev     string    `json:"rev"`  // the site's mark of the version it is a part of
 	Size    int64     `json:"size"`
@@ -64,15 +65,20 @@ type partRec struct {
 
 func (r *partRec) expired() bool { return time.Since(r.Touched) > partTTL }
 
+type tempFor struct {
+	folder string
+	size   int64 // of the finished file
+}
+
 type partStore struct {
 	mu   sync.Mutex
 	path string
 	recs map[partKey]*partRec
-	temp map[string]bool // full paths of uploads under way that cannot be resumed
+	temp map[string]tempFor // uploads under way that cannot be resumed, by full path
 }
 
 func openPartStore(file string) *partStore {
-	ps := &partStore{path: file, recs: map[partKey]*partRec{}, temp: map[string]bool{}}
+	ps := &partStore{path: file, recs: map[partKey]*partRec{}, temp: map[string]tempFor{}}
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return ps
@@ -168,7 +174,7 @@ func (ps *partStore) claim(root *os.Root, key partKey, rev string, req *opReques
 		ps.mu.Unlock()
 	}
 	ps.mu.Lock()
-	r.owner = p
+	r.owner, r.Conn = p, req.conn
 	if replaces != "" {
 		r.Replaces = replaces
 	}
@@ -392,7 +398,8 @@ func (ps *partStore) idle(site string, want func(*partRec) bool) []*partRec {
 	return out
 }
 
-// bytes the parts of a folder take, but for one.
+// bytes the uploads of a folder take, but for one: parts, and all of a file under way, so that
+// two at once cannot fill the same room.
 func (ps *partStore) bytes(folder string, but partKey) int64 {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
@@ -402,11 +409,21 @@ func (ps *partStore) bytes(folder string, but partKey) int64 {
 			n += ps.sizeOf(r)
 		}
 	}
+	for _, t := range ps.temp {
+		if t.folder == folder {
+			n += t.size
+		}
+	}
 	return n
 }
 
-// sizeOf is called with mu held. A running upload counts to its last confirmed block.
-func (ps *partStore) sizeOf(r *partRec) int64 { return r.Offset }
+// sizeOf is called with mu held.
+func (ps *partStore) sizeOf(r *partRec) int64 {
+	if r.owner != nil {
+		return r.Size
+	}
+	return r.Offset
+}
 
 // known: is this file in a shared folder the part of an upload we know of?
 func (ps *partStore) known(folder, name string) bool {
@@ -450,10 +467,10 @@ type tempFile struct {
 	at         int64
 }
 
-func (ps *partStore) temporary(root *os.Root, folder, name string) (*tempFile, error) {
+func (ps *partStore) temporary(root *os.Root, folder, name string, size int64) (*tempFile, error) {
 	t := &tempFile{ps: ps, root: root, name: name, full: filepath.Join(folder, osRel(name))}
 	ps.mu.Lock()
-	ps.temp[t.full] = true
+	ps.temp[t.full] = tempFor{folder, size}
 	ps.mu.Unlock()
 	f, err := root.OpenFile(osRel(name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -572,7 +589,7 @@ func (fsv *filesService) sweepParts() {
 	}
 	may := func(r *partRec) bool {
 		s, ok := shares[r.Folder]
-		return ok && s.Enabled && s.Writable && len(s.Connections) > 0 && fsv.store.access(r.Site, s.Name) == accessWrite
+		return ok && s.Enabled && s.Writable && s.grantedTo(r.Conn) && fsv.store.access(r.Site, s.Name) == accessWrite
 	}
 	for _, r := range fsv.parts.idle("", func(r *partRec) bool { return r.expired() || !may(r) }) {
 		fsv.parts.remove(r)
@@ -587,8 +604,8 @@ func (fsv *filesService) cleanParts() {
 	}
 }
 
-// notAFile tells the measurement of a folder what is no file of its own: a known part, which
-// is counted apart, and one a killed program left behind, which is removed once it is old.
+// notAFile tells the measurement of a folder what is no file of its own: an upload we know of,
+// which is counted apart, and one a killed program left behind, which is removed once it is old.
 func (fsv *filesService) notAFile(share shareConfig, root *os.Root, name string, info fs.FileInfo) bool {
 	if !partName.MatchString(path.Base(name)) {
 		return false
@@ -597,9 +614,12 @@ func (fsv *filesService) notAFile(share shareConfig, root *os.Root, name string,
 		return true
 	}
 	fsv.parts.mu.Lock()
-	busy := fsv.parts.temp[filepath.Join(share.Path, osRel(name))]
+	_, busy := fsv.parts.temp[filepath.Join(share.Path, osRel(name))]
 	fsv.parts.mu.Unlock()
-	if busy || !info.Mode().IsRegular() || time.Since(info.ModTime()) < partTTL {
+	if busy {
+		return true
+	}
+	if !info.Mode().IsRegular() || time.Since(info.ModTime()) < partTTL {
 		return false
 	}
 	return root.Remove(osRel(name)) == nil

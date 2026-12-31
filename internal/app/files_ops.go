@@ -72,6 +72,8 @@ type opRequest struct {
 		Offset int64  `json:"offset"` // read: how much of version Rev the site has
 		Rev    string `json:"rev"`    // read: the mark this computer gave; write: the site's own
 	} `json:"resume,omitempty"`
+
+	conn string // the connection it came by
 }
 
 type fileEntry struct {
@@ -153,6 +155,7 @@ func (fsv *filesService) handle(conn string, t filesTransport, mode string, enve
 			t = chosen
 		}
 	}
+	req.conn = conn
 	answer, done, err := fsv.serve(conn, t, keys, mode, site, &req, from)
 	entry := activityEntry{Provider: fsv.providerOf(conn), Site: siteLabel(req.Site.Name, keys.sitePub), Op: req.Op, Share: req.Share, Path: req.Path, Result: "ok", Via: via}
 	if oe := (*opError)(nil); errors.As(err, &oe) {
@@ -629,7 +632,7 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 			}
 		}
 		if rev == "" {
-			tmp, err := fsv.parts.temporary(root, share.Path, path.Join(path.Dir(rel), "."+path.Base(rel)+partPrefix+keysuffix(keys)))
+			tmp, err := fsv.parts.temporary(root, share.Path, path.Join(path.Dir(rel), "."+path.Base(rel)+partPrefix+keysuffix(keys)), req.Size)
 			if err != nil {
 				return ioRefusal(err)
 			}

@@ -772,3 +772,48 @@ func TestAWholeBlockFileThatWasAllHereGoesOnFromItsLastBlock(t *testing.T) {
 	}
 	sameFile(t, filepath.Join(dir, "a.bin"), data)
 }
+
+func TestUploadsUnderWayHoldTheRoomTheyWillTake(t *testing.T) {
+	fsv, _, s := resumeFiles(t)
+	sh, _ := fsv.store.share("sqlbackups")
+	sh.QuotaBytes = 5 * block
+	_, _ = fsv.store.updateShare("sqlbackups", sh)
+	data := pattern(3*block, 1)
+	for _, rev := range []string{"r1", ""} { // one that can be resumed, and one that cannot
+		var other *call
+		c, err := play(t, fsv, s, accessWrite, uploadReq("one"+rev, data, rev), data, 0, -1, -1, func(n uint64) {
+			if n != 1 {
+				return
+			}
+			other, _ = play(t, fsv, s, accessWrite, uploadReq("two"+rev, data, rev), data, 0, -1, -1, nil)
+			fsv.usage.measure(sh) // the file under way is no file of the folder yet
+		})
+		if err != nil || c.last(t)["written"] != true || other.last(t)["error"] != "quota_exceeded" {
+			t.Fatalf("%v %v %v", err, c.last(t), other.last(t))
+		}
+		counted := fsv.usage.used(sh)
+		if real := fsv.usage.measure(sh); counted != real {
+			t.Fatalf("counted %d, there are %d", counted, real)
+		}
+		root, _ := os.OpenRoot(sh.Path)
+		_ = root.Remove("one" + rev)
+		root.Close()
+		fsv.usage.measure(sh)
+	}
+}
+
+func TestAPartGoesWhenItsConnectionLosesTheFolder(t *testing.T) {
+	fsv, dir, s := resumeFiles(t)
+	_ = fsv.store.setGrant("sqlbackups", "c2", true)
+	data := pattern(2*block, 1)
+	_, _ = play(t, fsv, s, accessWrite, uploadReq("a.bin", data, "r1"), data, 0, 1, -1, nil)
+	fsv.sweepParts()
+	if len(partFiles(t, dir)) != 1 {
+		t.Fatal("swept too early")
+	}
+	_ = fsv.store.setGrant("sqlbackups", testConn, false)
+	fsv.sweepParts()
+	if n := len(partFiles(t, dir)); n != 0 {
+		t.Fatalf("%d parts left", n)
+	}
+}
