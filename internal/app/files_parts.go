@@ -89,9 +89,34 @@ func openPartStore(file string) *partStore {
 		return ps
 	}
 	for _, r := range list {
+		r.trim()
 		ps.recs[r.partKey] = r
 	}
 	return ps
+}
+
+// trim cuts off what a killed program wrote after the last confirmed block: it would take room
+// that nobody counts.
+func (r *partRec) trim() {
+	if r.Name == "" {
+		return
+	}
+	root, err := os.OpenRoot(r.Folder)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	if fi, err := root.Lstat(osRel(r.Name)); err != nil || !fi.Mode().IsRegular() || fi.Size() <= r.Offset {
+		return
+	}
+	f, err := root.OpenFile(osRel(r.Name), os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if err := f.Truncate(r.Offset); err != nil {
+		log.Printf("[files] an interrupted upload could not be cut to its confirmed size: %v", err)
+	}
 }
 
 // save is called with mu held.

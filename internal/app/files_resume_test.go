@@ -637,7 +637,21 @@ func TestPartsAreCleanedAfterAWeekAndSurviveARestart(t *testing.T) {
 	fsv, dir, s := resumeFiles(t)
 	data := pattern(2*block+5, 1)
 	_, _ = play(t, fsv, s, accessWrite, uploadReq("a.bin", data, "r1"), data, 0, 1, -1, nil)
+	// The program was killed after it wrote more than it had confirmed.
+	part := partFiles(t, dir)[0]
+	if !filepath.IsAbs(part) {
+		part = filepath.Join(dir, part)
+	}
+	f, err := os.OpenFile(part, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(make([]byte, block))
+	f.Close()
 	fsv.parts = openPartStore(fsv.parts.path)
+	if fi, err := os.Stat(part); err != nil || fi.Size() != block {
+		t.Fatalf("not cut: %v %v", fi, err)
+	}
 	c, _ := play(t, fsv, s, accessWrite, uploadReq("a.bin", data, "r1"), data, block, 0, -1, nil)
 	if offsetOf(t, c.last(t)) != block {
 		t.Fatalf("after a restart: %v", c.last(t))
