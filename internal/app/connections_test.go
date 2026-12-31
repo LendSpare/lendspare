@@ -524,7 +524,8 @@ func TestCapabilitiesGoOnlyWhereScopeAndSwitchAllow(t *testing.T) {
 		t.Fatal(err)
 	}
 	key, _ := loadFilesKey(filepath.Join(dir, "files.key"))
-	d.files = &filesService{store: store, key: key, asker: newAsker(store, nil), activity: newActivityLog(""), usage: newUsageTracker()}
+	d.files = &filesService{store: store, key: key, asker: newAsker(store, nil), activity: newActivityLog(""), usage: newUsageTracker(),
+		parts: openPartStore(filepath.Join(t.TempDir(), "files-parts.json"))}
 	docs, secret := filepath.Join(dir, "docs"), filepath.Join(dir, "private")
 	_ = os.MkdirAll(docs, 0o755)
 	_ = os.MkdirAll(secret, 0o755)

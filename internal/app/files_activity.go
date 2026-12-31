@@ -31,7 +31,8 @@ type activityEntry struct {
 }
 
 // Results that are a decision, not a failure: nothing to announce.
-var quietResults = map[string]bool{"ok": true, "approval_pending": true, "denied": true}
+var quietResults = map[string]bool{"ok": true, "approval_pending": true, "denied": true,
+	"interrupted": true, "superseded": true}
 
 type activityLog struct {
 	mu      sync.Mutex

@@ -27,6 +27,8 @@ type usageTracker struct {
 	mu    sync.Mutex
 	usage map[string]usageEntry // share path -> bytes in it
 	busy  map[string]bool
+	// notAFile: what in a folder is not to be counted (the parts of interrupted uploads).
+	notAFile func(share shareConfig, root *os.Root, name string, info fs.FileInfo) bool
 }
 
 func newUsageTracker() *usageTracker {
@@ -65,7 +67,7 @@ func (u *usageTracker) measure(share shareConfig) int64 {
 				return nil
 			}
 			if !d.IsDir() {
-				if info, err := d.Info(); err == nil {
+				if info, err := d.Info(); err == nil && (u.notAFile == nil || !u.notAFile(share, root, p, info)) {
 					total += info.Size()
 				}
 			}

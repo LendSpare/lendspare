@@ -97,6 +97,11 @@ the activity list.
 When the disk holding a writable shared folder has less than 5 GB or less than 5 % free, the settings page,
 `lendspare status` and `lendspare folders` say so.
 
+**Interrupted transfers go on from where they stopped**, in both directions, when the site's plugin supports it and the
+file is still the same version. The part of an interrupted upload stays in the shared folder as a hidden
+`.lendspare-part-...` file for up to 7 days after it last grew. It counts toward the folder's quota, gives way as soon as
+another upload needs the room, and is deleted when the site or the folder loses write access.
+
 While a file is being read from or written to a shared folder, LendSpare asks the system not to go to idle sleep, and
 lets go about 30 seconds after the last transfer (Windows power request; macOS `caffeinate -i`; Linux
 `systemd-inhibit`, where present; whether a Linux desktop's own suspend timer honours it depends on the desktop). The

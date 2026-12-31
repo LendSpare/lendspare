@@ -180,7 +180,9 @@ func testFiles(t *testing.T) (*filesService, string) {
 	if err := store.setGrant("sqlbackups", testConn, true); err != nil {
 		t.Fatal(err)
 	}
-	fsv := &filesService{store: store, key: key, asker: newAsker(store, nil), activity: newActivityLog(""), usage: newUsageTracker()}
+	fsv := &filesService{store: store, key: key, asker: newAsker(store, nil), activity: newActivityLog(""), usage: newUsageTracker(),
+		parts: openPartStore(filepath.Join(cfg, "files-parts.json"))}
+	fsv.usage.notAFile = fsv.notAFile
 	return fsv, shareDir
 }
 
