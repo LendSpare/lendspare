@@ -136,6 +136,12 @@ func (d *daemon) runLLMJob(j *job) error {
 	if model == "" {
 		return fmt.Errorf("this machine does not hold the weights for %s", j.Workflow)
 	}
+	defer func() {
+		if d.llmUsed == nil {
+			d.llmUsed = map[string]time.Time{}
+		}
+		d.llmUsed[model] = time.Now()
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(d.cfg.jobTimeoutSec)*time.Second)
 	defer cancel()
 	type result struct {
@@ -240,4 +246,48 @@ func normaliseUsage(answer map[string]any) map[string]int {
 		out = num(answer["eval_count"])
 	}
 	return map[string]int{"prompt_tokens": in, "completion_tokens": out, "total_tokens": in + out}
+}
+
+// ownModelFor is how long after our chat job a model it loaded still counts as ours. Ollama
+// unloads after 5 minutes unless its owner set a longer OLLAMA_KEEP_ALIVE.
+const ownModelFor = 30 * time.Minute
+
+// withoutOwnModels takes the models our chat jobs loaded out of foreignMB. Ollama keeps a model
+// on the card for minutes after an answer; counted as the owner's, every chat job would be
+// followed by minutes of stepping aside. Another model, or work on this one (the card's load),
+// still counts.
+func (d *daemon) withoutOwnModels(foreignMB int) int {
+	if foreignMB < d.cfg.foreignBusyMB || d.llm == nil || d.llm.kind != "ollama" || len(d.llmUsed) == 0 {
+		return foreignMB
+	}
+	for name, mb := range ollamaLoaded(d.http, d.llm.url) {
+		if at, ok := d.llmUsed[name]; ok && time.Since(at) < ownModelFor {
+			foreignMB -= mb
+		}
+	}
+	return max(0, foreignMB)
+}
+
+// ollamaLoaded reads GET /api/ps: the models on the card now, and the memory each takes there.
+func ollamaLoaded(client *http.Client, base string) map[string]int {
+	short := &http.Client{Timeout: 3 * time.Second, Transport: client.Transport}
+	resp, err := short.Get(base + "/api/ps")
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var ps struct {
+		Models []struct {
+			Name     string `json:"name"`
+			SizeVRAM int64  `json:"size_vram"`
+		} `json:"models"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&ps) != nil {
+		return nil
+	}
+	out := map[string]int{}
+	for _, m := range ps.Models {
+		out[m.Name] = int(m.SizeVRAM >> 20)
+	}
+	return out
 }
