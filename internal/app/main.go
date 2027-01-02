@@ -247,6 +247,7 @@ type daemon struct {
 	lastImageCheck time.Time
 	lastConvert    time.Time
 	triedConvert   map[int]bool
+	images         imageLoader
 
 	st       *status // what the tray shows; never nil
 	sched    scheduler
@@ -427,6 +428,8 @@ func (d *daemon) step() {
 			d.st.set(levelBusy, d.guard.heatText())
 		case !engine.Available(d.cfg.docker) && d.llm == nil && d.comfyURL == "":
 			d.st.set(levelError, i18n.T("status.noEngine"))
+		case d.images.downloading():
+			d.st.set(levelIdle, i18n.T("status.downloadingImage"))
 		default:
 			d.st.set(levelIdle, i18n.T("status.gettingReady"))
 		}
@@ -470,7 +473,11 @@ func (d *daemon) step() {
 		return
 	}
 	if !d.firewallStatus() {
-		d.st.set(levelIdle, i18n.T("status.readyWaiting"))
+		if d.images.downloading() {
+			d.st.set(levelIdle, i18n.T("status.downloadingImage"))
+		} else {
+			d.st.set(levelIdle, i18n.T("status.readyWaiting"))
+		}
 	}
 	d.sleep()
 }
@@ -505,7 +512,8 @@ func (d *daemon) availableKinds(busy bool, free int) []string {
 				running = false
 			}
 			hasCards := len(allowed) > 0 || !d.seesCards() // ComfyUI needs a card, when the machine has any
-			if hasCards && !busy && !running && idleFor >= time.Duration(d.cfg.idleGraceSec)*time.Second && (free < 0 || free >= d.cfg.minFreeMB) {
+			if hasCards && !busy && !running && idleFor >= time.Duration(d.cfg.idleGraceSec)*time.Second && (free < 0 || free >= d.cfg.minFreeMB) &&
+				d.images.ready(d.cfg.docker, d.comfyImage()) {
 				d.startComfyContainer()
 			}
 		}
