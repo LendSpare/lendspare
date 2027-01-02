@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -29,9 +31,9 @@ type manager struct {
 	mtime   time.Time
 	clients map[clientKey]*apiClient
 
-	onChange func()          // something about the connections changed: report again, repaint
-	onRemove func(id string) // a connection is gone: forget what was granted to it
-	onHint   func()          // a provider says a site waits on the shared folders
+	onChange func()             // something about the connections changed: report again, repaint
+	onRemove func(c connection) // a connection is gone: forget what was granted to it
+	onHint   func()             // a provider says a site waits on the shared folders
 }
 
 // openManager loads the config and makes sure the device has its identity. Nothing here
@@ -267,6 +269,27 @@ func sameAccount(a, b connection) bool {
 	return a.Origin == b.Origin && a.Service == b.Service && strings.EqualFold(a.Account, b.Account)
 }
 
+// accountKey stands for an account at a provider in files.json without naming it. The provider
+// gives only a masked address, so two accounts can share a key: enough to offer, not to act on.
+func accountKey(c connection) string {
+	if c.Account == "" {
+		return ""
+	}
+	h := sha256.Sum256([]byte(c.Origin + "\n" + c.Service + "\n" + strings.ToLower(c.Account)))
+	return hex.EncodeToString(h[:16])
+}
+
+// deadTwins are the disconnected connections of the same account that are still listed.
+func (m *manager) deadTwins(c connection) []string {
+	out := []string{}
+	for _, e := range m.list() {
+		if c.Account != "" && e.ID != c.ID && e.State != stateConnected && sameAccount(e, c) {
+			out = append(out, e.ID)
+		}
+	}
+	return out
+}
+
 // upsert adds a connection or updates the one it is the same as (same id from the provider,
 // or the same origin, service and account). It never replaces the list, and what the person set
 // locally on an existing connection (compute switch, pause) survives a re-pairing.
@@ -464,7 +487,7 @@ func (m *manager) disconnect(id string) (notice string, err error) {
 	m.mu.Unlock()
 	_ = m.secrets.Delete(secretToken(id))
 	if m.onRemove != nil {
-		m.onRemove(id)
+		m.onRemove(c)
 	}
 	m.changed()
 	return notice, err

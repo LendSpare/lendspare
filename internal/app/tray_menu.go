@@ -34,6 +34,8 @@ func trayConnections() []trayConn {
 			state = "blocked"
 		case c.Paused:
 			state = "paused"
+		case a.offers(c).nothing():
+			state = "nothing"
 		}
 		out = append(out, trayConn{id: c.ID, label: connLabel(state, hostOf(c.Origin), serviceName(c.Service)),
 			paused: c.Paused, canPause: a.mgr.usable(c)}) // a blocked connection runs nothing, so there is nothing to pause
@@ -50,6 +52,8 @@ func connLabel(state, host, service string) string {
 		return i18n.T("tray.connection.blocked", "host", host, "service", service)
 	case "paused":
 		return i18n.T("tray.connection.paused", "host", host, "service", service)
+	case "nothing":
+		return i18n.T("tray.connection.nothing", "host", host, "service", service)
 	}
 	return i18n.T("tray.connection.connected", "host", host, "service", service)
 }

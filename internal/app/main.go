@@ -47,6 +47,9 @@ func pageStatus() map[string]any {
 	if visible, known := trayIconVisible(); known {
 		out["trayIcon"] = map[string]any{"visible": visible}
 	}
+	if r := windowsRelease(); r != 0 {
+		out["windows"] = r // which of the two ways to the taskbar's settings to show
+	}
 	if exe, err := os.Executable(); err == nil {
 		out["exe"] = exe // what to allow in a firewall, or in Full Disk Access on macOS
 	}

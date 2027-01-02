@@ -58,7 +58,7 @@ lendspare limits --max-temp 80 --busy-load 30
 lendspare limits --only-between 22:00-07:00   computing hours; `--only-between off` for any time
 lendspare folders add /srv/backups [name]
 lendspare folders grant <name> <connection id>
-lendspare folders set <name> write=on delete=off
+lendspare folders set <name> write=on delete=off paused=off
 lendspare questions                    sites waiting for your approval
 lendspare answer <id> allow|deny
 lendspare setup [--test-gpu]           Docker/Podman and the card, with the commands to fix them
@@ -88,8 +88,15 @@ sudo loginctl enable-linger $USER
 
 ## Folders
 
-Choose a folder on the settings page (never from a website). By default it is read-only, with a quota, and offered
-to nobody. For each folder you tick the connections it is offered through. A site must be approved by you, by its
+Choose a folder on the settings page (never from a website). By default it is read-only, with a quota. Under each
+folder you tick the sites it is shared with; with none ticked no site is told about it. A folder can be paused for all
+sites at once. After you disconnect a site and connect the same account again, the page offers to share the same
+folders; it never does so by itself.
+
+Being connected alone shares nothing: until computing is on or a folder is shared, LendSpare does not contact the
+site, and the site does not show this computer as online.
+
+A site must be approved by you, by its
 key fingerprint, before it can read; writing, deleting and replacing are separate switches. Every file operation runs
 inside the folder (`os.Root`): `..`, absolute paths and links pointing out are refused. Everything a site did is in
 the activity list.

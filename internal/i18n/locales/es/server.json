@@ -80,7 +80,7 @@
   "connect.title": "Conectar con {host}",
   "connect.tooManyAttempts": "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
   "connect.tooManyPending": "hay demasiadas conexiones esperando respuesta - permite o cancela una primero",
-  "folders.alreadyShared": "esta carpeta ya se comparte como {name}",
+  "folders.alreadyShared": "esta carpeta ya está en la lista como {name}",
   "folders.chooserFailed": "no se pudo abrir el selector de carpetas - pega la ruta en su lugar",
   "folders.dialogFailed": "no se pudo abrir el diálogo de carpetas - pega la ruta en su lugar",
   "folders.forbiddenOwn": "esta carpeta contiene (o está dentro de) los propios ajustes de este programa, su token y su clave - no se puede compartir",

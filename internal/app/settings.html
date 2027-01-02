@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LendSpare settings</title>
+<link rel="icon" type="image/png" href="data:,">
 <style>
 :root { --bg: #f7f7f5; --card: #fff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e3e0; --accent: #2563eb;
   --ok: #1f8a46; --warn: #b7791f; --bad: #c0392b; --chip: #efefec; }
@@ -60,7 +61,6 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     </div>
     <div class="small muted" style="text-align: right;"><span data-i18n="page.header.codeLabel"></span> <span class="code" id="mycode"></span>
       <label class="check" style="justify-content: flex-end; margin-top: 4px;" id="autostart-row"><input type="checkbox" id="autostart"> <span data-i18n="page.header.autostart"></span></label>
-      <a href="#" class="small" id="autostart-managed" data-i18n="page.header.autostartManaged" hidden></a>
       <label class="check" style="justify-content: flex-end; margin-top: 4px;"><span data-i18n="core.language.label"></span> <select id="language"></select></label></div>
   </div>
 
@@ -77,9 +77,18 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
 
   <section id="tray-box" hidden style="border-color: var(--warn);">
     <h2 data-i18n="page.tray.title"></h2>
-    <p data-i18n="page.tray.intro"></p>
-    <p class="small" data-i18n-html="page.tray.steps"></p>
-    <div class="row"><button id="tray-open" class="primary" data-i18n="page.tray.open"></button><button id="tray-done" data-i18n="page.tray.done" hidden></button></div>
+    <div id="tray-icon">
+      <p data-i18n="page.tray.intro"></p>
+      <p class="small" id="tray-win11" data-i18n-html="page.tray.stepsWin11"></p>
+      <p class="small" id="tray-win10" data-i18n-html="page.tray.stepsWin10"></p>
+      <p class="small" data-i18n="page.tray.drag"></p>
+      <div class="row"><button id="tray-open" class="primary" data-i18n="page.tray.open"></button><button id="tray-done" data-i18n="page.tray.done" hidden></button></div>
+    </div>
+    <div id="tray-start" class="share" hidden>
+      <p id="start-text"></p>
+      <p class="small" id="start-steps" data-i18n-html="page.startup.steps" hidden></p>
+      <div class="row"><button id="start-on" class="primary"></button><button id="start-skip" data-i18n="page.startup.skip"></button></div>
+    </div>
   </section>
 
   <section id="first-run" hidden>
@@ -157,6 +166,7 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
         <button id="browse-btn" data-i18n="page.folders.browse"></button>
         <button id="pick-btn" data-i18n="page.folders.pick"></button>
       </div>
+      <div id="add-confirm" class="question" style="white-space: normal;" hidden></div>
       <div id="browser" hidden></div>
     </div>
   </section>
@@ -260,7 +270,7 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
   }
 
   function stateText() {
-    return {ok: ['ok', t('page.folders.stateOk')], missing: ['bad', t('page.folders.stateMissing')], denied: ['bad', t('page.folders.stateDenied')],
+    return {missing: ['bad', t('page.folders.stateMissing')], denied: ['bad', t('page.folders.stateDenied')],
       noaccess: ['bad', t('page.folders.stateNoAccess')], offline: ['warn', t('page.folders.stateOffline')]};
   }
   // What to do about a folder that cannot be read; empty when it can.
@@ -280,7 +290,7 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     return '';
   }
   function renderShares() {
-    var key = JSON.stringify([state.shares.map(function (s) { return s.config; }), (state.connections || []).map(function (c) { return [c.id, c.host, c.scopes, c.state]; })]);
+    var key = JSON.stringify([state.shares.map(function (s) { return s.config; }), (state.connections || []).map(function (c) { return [c.id, c.host, c.scopes, c.state, c.paused]; })]);
     if (key === sharesKey) { // only the live parts: state and use
       state.shares.forEach(function (s, i) {
         var el = document.querySelector('[data-share-state="' + i + '"]'); if (el) el.innerHTML = stateChip(s);
@@ -304,26 +314,40 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
         + '<label class="field">' + t('page.folders.quota') + '<input type="number" min="0.1" step="0.1" data-f="quota" value="' + q + '"></label>'
         + '<label class="field">' + t('page.folders.onConflict') + '<select data-f="onConflict">'
         + opt('ask', t('page.folders.conflictAsk'), c.onConflict) + opt('newer', t('page.folders.conflictNewer'), c.onConflict) + opt('never', t('page.folders.conflictNever'), c.onConflict) + '</select></label>'
-        + '<label class="check"><input type="checkbox" data-f="enabled"' + (c.enabled ? ' checked' : '') + '> ' + t('page.folders.shared') + '</label>'
         + '<label class="check" title="' + esc(s.writeRisk) + '"><input type="checkbox" data-f="writable"' + (c.writable ? ' checked' : '') + (s.writeRisk ? ' disabled' : '') + '> ' + t('page.folders.mayWrite') + '</label>'
         + '<label class="check"><input type="checkbox" data-f="allowDelete"' + (c.allowDelete ? ' checked' : '') + '> ' + t('page.folders.mayDelete') + '</label>'
         + '<label class="check"><input type="checkbox" data-f="allowPrograms"' + (c.allowPrograms ? ' checked' : '') + '> ' + t('page.folders.mayPrograms') + '</label>'
         + '<label class="check"><input type="checkbox" data-f="allowHidden"' + (c.allowHidden ? ' checked' : '') + '> ' + t('page.folders.hiddenVisible') + '</label>'
         + '</div>' + grantRow(c)
         + (s.writeRisk ? '<p class="small muted">' + esc(s.writeRisk) + '</p>' : '')
-        + '<div class="row" style="margin-top: 8px;"><button class="primary" data-save hidden>' + t('page.common.save') + '</button></div></div>';
+        + '<div class="row" style="margin-top: 8px;"><button class="primary" data-save hidden>' + t('page.common.save') + '</button>'
+        + (!c.enabled ? '<button class="primary" data-spause="' + esc(c.name) + '" data-to="0">' + t('page.folders.resume') + '</button>'
+          : (c.connections || []).length ? '<button data-spause="' + esc(c.name) + '" data-to="1">' + t('page.folders.pause') + '</button>' : '')
+        + '<button class="danger" data-sremove="' + esc(c.name) + '">' + t('page.folders.remove') + '</button></div></div>';
     }).join('');
   }
-  // Which connections this folder is offered through; none until the person ticks one.
+  function folderConns() { return (state.connections || []).filter(function (x) { return (x.scopes || []).indexOf('files:serve') >= 0; }); }
+  function hosts(cs) { return cs.map(function (x) { return x.host; }).filter(function (h, i, all) { return all.indexOf(h) === i; }).join(', '); }
+  // Who can reach this folder now: the ticks, the pause and the connections' own state together.
+  function shareStatus(c) {
+    if (!c.enabled) return ['warn', t('page.folders.paused')];
+    var ticked = folderConns().filter(function (x) { return (c.connections || []).indexOf(x.id) >= 0; });
+    var live = ticked.filter(function (x) { return x.state === 'connected' && !x.paused; });
+    if (live.length) return ['ok', t('page.folders.sharedWith', {hosts: esc(hosts(live))})];
+    if (ticked.length) return ['warn', t('page.folders.sharedOff', {hosts: esc(hosts(ticked))})];
+    return ['warn', t('page.folders.sharedNone')];
+  }
+  // The sites this folder is shared with; none until the person ticks one.
   function grantRow(c) {
-    var cs = (state.connections || []).filter(function (x) { return (x.scopes || []).indexOf('files:serve') >= 0; });
-    if (!cs.length) return '<p class="small muted">' + t('page.folders.offeredNone') + '</p>';
-    return '<div class="row small" style="margin-top: 8px;"><span class="muted">' + t('page.folders.offeredThrough') + '</span>' + cs.map(function (x) {
-      return '<label class="check"><input type="checkbox" data-grant="' + esc(c.name) + '" data-conn="' + esc(x.id) + '"' + ((c.connections || []).indexOf(x.id) >= 0 ? ' checked' : '') + '> ' + esc(x.host) + ' (' + esc(x.service) + ')</label>';
+    var cs = folderConns().filter(function (x) { return x.state === 'connected' || (c.connections || []).indexOf(x.id) >= 0; });
+    if (!cs.length) return '<p class="small muted">' + t('page.folders.noSites') + '</p>';
+    return '<div class="row" style="margin-top: 10px;"><strong>' + t('page.folders.shareWith') + '</strong>' + cs.map(function (x) {
+      return '<label class="check"><input type="checkbox" data-grant="' + esc(c.name) + '" data-conn="' + esc(x.id) + '"' + ((c.connections || []).indexOf(x.id) >= 0 ? ' checked' : '') + '> ' + esc(x.host) + ' (' + esc(x.service) + ')' + (x.state === 'connected' ? '' : ' - ' + t('page.connections.disconnected')) + '</label>';
     }).join('') + '</div>';
   }
   function opt(v, label, cur) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + label + '</option>'; }
-  function stateChip(s) { var st = stateText()[s.state] || ['warn', s.state]; if (!s.config.enabled) st = ['', t('page.folders.notShared')]; return '<span class="chip ' + st[0] + '">' + st[1] + '</span>'
+  function chip(c) { return '<span class="chip ' + c[0] + '">' + c[1] + '</span>'; }
+  function stateChip(s) { return chip(shareStatus(s.config)) + (s.state === 'ok' || !s.config.enabled ? '' : ' ' + chip(stateText()[s.state] || ['warn', esc(s.state)]))
     + (s.lowDisk ? ' <span class="chip warn">' + t('page.folders.lowDisk', {free: size(s.lowDisk.free), total: size(s.lowDisk.total)}) + '</span>' : ''); }
   function renderQuestions() {
     var qs = state.questions || [];
@@ -368,7 +392,24 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
   }
 
   var reviewed = {};
-  function scopeChips(sc) { return (sc || []).map(function (s) { return '<span class="chip">' + esc({'compute:offer': t('page.scope.computing'), 'files:serve': t('page.scope.folders')}[s] || s) + '</span>'; }).join(' '); }
+  // What the site can use here right now, or what to switch on when that is nothing: being
+  // connected alone shares nothing.
+  function offerLine(c) {
+    if (c.state !== 'connected' || c.paused) return '';
+    var compute = c.scopes.indexOf('compute:offer') >= 0, files = c.scopes.indexOf('files:serve') >= 0, v = {host: esc(c.host)};
+    if (c.offersNothing) return '<p class="small" data-offer="none">' + (compute && files ? t('page.connections.nothingBoth', v) : compute ? t('page.connections.nothingCompute', v) : t('page.connections.nothingFolders', v)) + '</p>';
+    var what = [];
+    if (c.offersCompute) what.push(t('page.connections.whatComputing'));
+    if ((c.offersFolders || []).length) what.push(t('page.connections.whatFolders', {names: esc(c.offersFolders.join(', '))}));
+    return '<p class="small" data-offer="some">' + t('page.connections.sharesNow', {what: what.join('; ')}) + '</p>';
+  }
+  function formerLine(c) {
+    var names = c.formerFolders || [];
+    if (!names.length) return '';
+    return '<div class="question" style="white-space: normal;">' + t('page.connections.former', {host: esc(c.host), names: esc(names.join(', '))})
+      + '<div class="row" style="margin-top: 8px;"><button class="primary" data-former="' + esc(c.id) + '" data-names="' + esc(JSON.stringify(names)) + '">' + t('page.connections.formerYes') + '</button>'
+      + '<button data-former="' + esc(c.id) + '" data-names="[]">' + t('page.connections.formerNo') + '</button></div></div>';
+  }
   function renderPending() {
     var ps = state.pending || [];
     $('pending-box').hidden = !ps.length;
@@ -388,16 +429,17 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     var cs = state.connections || [];
     $('first-run').hidden = cs.length > 0 || (state.pending || []).length > 0;
     $('connections').innerHTML = cs.length ? cs.map(function (c) {
-      var chip = c.state === 'connected' ? (c.paused ? '<span class="chip warn">' + t('page.connections.paused') + '</span>' : '<span class="chip ok">' + t('page.connections.connected') + '</span>') : '<span class="chip bad">' + (c.state === 'blocked' ? t('page.connections.blocked') : t('page.connections.disconnected')) + '</span>';
+      var chip = c.state === 'connected' ? (c.paused ? '<span class="chip warn">' + t('page.connections.paused') + '</span>' : c.offersNothing ? '<span class="chip warn">' + t('page.connections.nothingYet') + '</span>' : '<span class="chip ok">' + t('page.connections.connected') + '</span>') : '<span class="chip bad">' + (c.state === 'blocked' ? t('page.connections.blocked') : t('page.connections.disconnected')) + '</span>';
       var can = c.state === 'connected' && (c.scopes || []).indexOf('compute:offer') >= 0;
       var who = esc(c.operator ? c.operator + ' - ' : '') + esc(c.service);
       return '<div class="share"><div class="row between"><div><strong>' + esc(c.host) + '</strong> ' + chip
-        + '<div class="muted small">' + (c.account ? t('page.connections.withAccount', {who: who, account: esc(c.account)}) : who) + ' ' + scopeChips(c.scopes) + '</div>'
+        + '<div class="muted small">' + (c.account ? t('page.connections.withAccount', {who: who, account: esc(c.account)}) : who) + '</div>'
         + (c.reason ? '<div class="small" style="color: var(--bad);">' + esc(c.reason) + '</div>' : '') + '</div>'
         + '<div class="row">' + (c.state === 'connected' ? '<button data-cpause="' + esc(c.id) + '" data-to="' + (c.paused ? '0' : '1') + '" data-host="' + esc(c.host) + '">' + (c.paused ? t('page.connections.resume') : t('page.connections.pause')) + '</button>' : '')
         + '<button class="danger" data-cdisc="' + esc(c.id) + '" data-host="' + esc(c.host) + '" data-op="' + esc(c.operator || c.host) + '">' + t('page.connections.disconnect') + '</button></div></div>'
+        + offerLine(c) + formerLine(c)
         + (can ? '<label class="check" style="margin-top: 6px;"><input type="checkbox" data-ccompute="' + esc(c.id) + '"' + (c.compute ? ' checked' : '') + '> ' + t('page.connections.offerCompute', {host: esc(c.host)}) + '</label>'
-          + '<div class="muted small">' + t('page.connections.computeOff') + '</div>' : '') + '</div>';
+          + '<div class="muted small">' + (c.compute ? t('page.connections.computeOn') : t('page.connections.computeOff', {host: esc(c.host)})) + '</div>' : '') + '</div>';
     }).join('') : '<p class="muted">' + t('page.connections.none') + '</p>';
     var sel = $('conn-provider');
     if (sel.options.length !== (state.providers || []).length) sel.innerHTML = (state.providers || []).map(function (p) { return '<option>' + esc(p) + '</option>'; }).join('');
@@ -413,8 +455,6 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
       $('direct-on').checked = !!state.direct.enabled; $('direct-port').value = state.direct.port || 47321;
       $('direct-advertise').value = (state.direct.advertise || []).join(', ');
       $('trust').value = (state.pipelineTrust || []).join('\n');
-      $('autostart').checked = !!state.autostart;
-      $('autostart-row').hidden = !!state.autostartManaged; $('autostart-managed').hidden = !state.autostartManaged;
       saved.direct = directValues(); saved.trust = $('trust').value; dirtyForms();
     }
   }
@@ -440,6 +480,11 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     var b = ev.target.closest('button'); if (!b) return;
     if (b.hasAttribute('data-save')) { api('POST', '/api/shares/update', shareFrom(b)).then(function () { sharesKey = ''; flash(t('page.common.saved')); load(); }).catch(function (e) { flash(e.message, true); }); }
     else if (b.hasAttribute('data-answer')) { api('POST', '/api/answer', {id: b.getAttribute('data-q'), answer: b.getAttribute('data-answer')}).then(load).catch(function (e) { flash(e.message, true); load(); }); }
+    else if (b.hasAttribute('data-spause')) { api('POST', '/api/shares/pause', {name: b.getAttribute('data-spause'), paused: b.getAttribute('data-to') === '1'}).then(function () { sharesKey = ''; load(); }).catch(function (e) { flash(e.message, true); }); }
+    else if (b.hasAttribute('data-sremove')) { if (confirm(t('page.folders.removeConfirm', {name: b.getAttribute('data-sremove')}))) api('POST', '/api/shares/remove', {name: b.getAttribute('data-sremove')}).then(function () { sharesKey = ''; load(); }).catch(function (e) { flash(e.message, true); }); }
+    else if (b.hasAttribute('data-former')) { api('POST', '/api/shares/former', {connection: b.getAttribute('data-former'), names: JSON.parse(b.getAttribute('data-names'))}).then(function () { sharesKey = ''; load(); }).catch(function (e) { flash(e.message, true); }); }
+    else if (b.hasAttribute('data-add-go')) { postShare(); }
+    else if (b.hasAttribute('data-add-cancel')) { adding = null; lastTyped = ''; $('add-path').value = ''; $('add-confirm').hidden = true; }
     else if (b.hasAttribute('data-revoke')) { if (confirm(t('page.sites.removeConfirm'))) api('POST', '/api/sites/revoke', {key: b.getAttribute('data-revoke')}).then(load); }
     else if (b.hasAttribute('data-privacy')) { api('POST', '/api/open-privacy', {pane: b.getAttribute('data-privacy')}); }
     else if (b.hasAttribute('data-recheck')) { load(); }
@@ -468,7 +513,7 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
   function shareDirty(box) {
     var i = +box.getAttribute('data-i'), c = state.shares[i] && state.shares[i].config, now = shareFrom(box).share;
     if (!c) return false;
-    return ['name', 'quotaBytes', 'onConflict', 'enabled', 'writable', 'allowDelete', 'allowPrograms', 'allowHidden'].some(function (k) {
+    return ['name', 'quotaBytes', 'onConflict', 'writable', 'allowDelete', 'allowPrograms', 'allowHidden'].some(function (k) {
       return k === 'quotaBytes' ? now[k] !== (c[k] || 10737418240) : (k === 'name' || k === 'onConflict' ? String(now[k] || '') !== String(c[k] || '') : !!now[k] !== !!c[k]);
     });
   }
@@ -486,11 +531,27 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     var s = ev.target.closest('[data-site-access]'); if (!s) return;
     api('POST', '/api/sites/access', {key: s.getAttribute('data-key'), share: s.getAttribute('data-share'), mode: s.value}).then(load);
   });
-  // typed: the path came from the keyboard, so the folder must exist; a chosen one is shared as is.
+  // A chosen folder is added once the person has seen which sites get it: the only connected site
+  // is ticked beforehand, of several none is. With no site there is nothing to ask.
+  // typed: the path came from the keyboard, so the folder must exist; a chosen one is added as is.
+  var adding = null;
   function addShare(path, typed) {
-    api('POST', '/api/shares', {path: path, typed: !!typed}).then(function (r) {
+    var cs = folderConns().filter(function (x) { return x.state === 'connected'; }), box = $('add-confirm');
+    adding = {path: path, typed: !!typed};
+    if (!cs.length) { postShare(); return; }
+    box.innerHTML = '<strong class="mono wrap">' + esc(path) + '</strong><div class="row" style="margin-top: 8px;"><span>' + t('page.folders.shareWith') + '</span>' + cs.map(function (x) {
+      return '<label class="check"><input type="checkbox" data-add-conn="' + esc(x.id) + '"' + (cs.length === 1 ? ' checked' : '') + '> ' + esc(x.host) + ' (' + esc(x.service) + ')</label>';
+    }).join('') + '</div><p class="small muted">' + t('page.folders.addNote') + '</p>'
+      + '<div class="row"><button class="primary" data-add-go>' + t('page.folders.add') + '</button><button data-add-cancel>' + t('page.pending.cancel') + '</button></div>';
+    box.hidden = false; $('browser').hidden = true; box.scrollIntoView({block: 'nearest'});
+  }
+  function postShare() {
+    if (!adding) return;
+    var conns = $('add-confirm').hidden ? [] : Array.prototype.filter.call(document.querySelectorAll('[data-add-conn]'), function (e) { return e.checked; }).map(function (e) { return e.getAttribute('data-add-conn'); });
+    api('POST', '/api/shares', {path: adding.path, typed: adding.typed, connections: conns}).then(function (r) {
+      adding = null; lastTyped = ''; $('add-confirm').hidden = true;
       $('add-path').value = ''; $('browser').hidden = true; sharesKey = '';
-      flash(r.state === 'ok' ? t('page.folders.sharedAs', {name: r.share.name}) : t('page.folders.sharedUnreadable'), r.state !== 'ok');
+      flash(r.state === 'ok' ? t('page.folders.addedAs', {name: r.share.name}) : t('page.folders.addedUnreadable'), r.state !== 'ok');
       load();
     }).catch(function (e) { flash(e.message, true); });
   }
@@ -514,19 +575,31 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     }).catch(function (e) { flash(e.message, true); });
   }
   $('direct-save').onclick = function () { api('POST', '/api/direct', {enabled: $('direct-on').checked, port: +$('direct-port').value, advertise: $('direct-advertise').value}).then(function () { saved.direct = directValues(); dirtyForms(); flash(t('page.common.saved')); }).catch(function (e) { flash(e.message, true); }); };
-  $('autostart-managed').onclick = function (e) { e.preventDefault(); api('POST', '/api/autostart', {enabled: true}).catch(function (err) { flash(err.message, true); }); };
   $('autostart').onchange = function () { api('POST', '/api/autostart', {enabled: $('autostart').checked}).then(function () { flash(t('page.common.saved')); }).catch(function (e) { flash(e.message, true); }); };
   $('trust-save').onclick = function () { api('POST', '/api/pipeline-trust', {digests: $('trust').value}).then(function () { saved.trust = $('trust').value; dirtyForms(); flash(t('page.common.saved')); }).catch(function (e) { flash(e.message, true); }); };
 
   // --- Computing: live state, pause, limits; setup with the commands to run -----------------
   var limitsSaved = '', hoursSaved = null;
   // Windows 11 says whether the icon is shown; Windows 10 does not, so ask until the person says it is.
+  function remembered(k) { try { return localStorage.getItem(k) === '1'; } catch (e) { return false; } }
+  function remember(k) { try { localStorage.setItem(k, '1'); } catch (e) {} }
   function renderTray() {
-    var trayOk = false; try { trayOk = localStorage.getItem('lendspareTrayOk') === '1'; } catch (e) {}
+    var trayOk = remembered('lendspareTrayOk');
     var show = state.trayIcon ? !state.trayIcon.visible : state.os === 'windows' && !trayOk;
-    $('tray-box').hidden = !show; $('tray-done').hidden = !!state.trayIcon;
+    $('tray-icon').hidden = !show; $('tray-done').hidden = !!state.trayIcon;
+    $('tray-win11').hidden = state.windows === 10; $('tray-win10').hidden = state.windows === 11; // not known: both
+    // A Store LendSpare's start with Windows: one click, unless Windows leaves it to the person.
+    var start = !!state.autostartManaged && state.startup !== 'on' && state.startup !== 'policy' && !remembered('lendspareStartSkip');
+    var byHand = state.startup !== 'off';
+    $('tray-start').hidden = !start; $('tray-start').classList.toggle('share', show); $('start-steps').hidden = !byHand;
+    $('start-text').textContent = byHand ? t('page.startup.byHand') : t('page.startup.intro');
+    $('start-on').textContent = byHand ? t('page.startup.open') : t('page.startup.on');
+    $('tray-box').hidden = !show && !start;
+    $('autostart-row').hidden = start || state.startup === 'policy'; $('autostart').checked = !!state.autostart;
   }
-  $('tray-done').onclick = function () { try { localStorage.setItem('lendspareTrayOk', '1'); } catch (e) {} renderTray(); };
+  $('tray-done').onclick = function () { remember('lendspareTrayOk'); renderTray(); };
+  $('start-on').onclick = function () { api('POST', '/api/autostart', {enabled: true}).then(load).catch(function (e) { flash(e.message, true); }); };
+  $('start-skip').onclick = function () { remember('lendspareStartSkip'); renderTray(); };
   $('tray-open').onclick = function () { api('POST', '/api/open-taskbar', {}).catch(function (e) { flash(e.message, true); }); };
   function renderFirewall() {
     var fw = state.firewall || [];

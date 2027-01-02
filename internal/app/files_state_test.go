@@ -86,8 +86,8 @@ func TestTypedFolderMustExist(t *testing.T) {
 	}
 }
 
-// The page has no "Stop sharing": unticking Shared is how a folder stops, and choosing the
-// same folder again ticks it back with the settings it had instead of "already shared".
+// Choosing a paused folder again ends the pause, with the settings it had, instead of "already
+// in the list".
 func TestChoosingAnUnsharedFolderSharesItAgain(t *testing.T) {
 	fsv, dir := testFiles(t)
 	sc := fsv.store.snapshot().Shares[0]

@@ -833,7 +833,7 @@ func TestIdleTextDoesNotSayConnectedWhenNothingCanRun(t *testing.T) {
 	if got := idleText(1, 0); strings.HasPrefix(got, "Connected") {
 		t.Fatalf("only a blocked connection: %q", got)
 	}
-	if got := idleText(2, 1); got != "Connected - computing is off" {
+	if got := idleText(2, 1); got != "Computing is off" {
 		t.Fatal(got)
 	}
 }

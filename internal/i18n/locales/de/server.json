@@ -80,7 +80,7 @@
   "connect.title": "Mit {host} verbinden",
   "connect.tooManyAttempts": "Zu viele Versuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
   "connect.tooManyPending": "zu viele Verbindungen warten auf eine Antwort - lassen Sie zuerst eine zu oder brechen Sie sie ab",
-  "folders.alreadyShared": "dieser Ordner ist bereits als {name} freigegeben",
+  "folders.alreadyShared": "dieser Ordner steht bereits als {name} in der Liste",
   "folders.chooserFailed": "die Ordnerauswahl konnte nicht geöffnet werden - fügen Sie stattdessen den Pfad ein",
   "folders.dialogFailed": "der Ordnerdialog konnte nicht geöffnet werden - fügen Sie stattdessen den Pfad ein",
   "folders.forbiddenOwn": "dieser Ordner enthält die eigenen Einstellungen, das Token und den Schlüssel dieses Programms (oder liegt darin) - er kann nicht freigegeben werden",

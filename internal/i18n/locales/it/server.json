@@ -80,7 +80,7 @@
   "connect.title": "Collegati a {host}",
   "connect.tooManyAttempts": "Troppi tentativi. Attendi qualche minuto e riprova.",
   "connect.tooManyPending": "troppi collegamenti sono in attesa di risposta - consentine o annullane prima uno",
-  "folders.alreadyShared": "questa cartella è già condivisa come {name}",
+  "folders.alreadyShared": "questa cartella è già nell'elenco come {name}",
   "folders.chooserFailed": "non è stato possibile aprire il selettore di cartelle - incolla invece il percorso",
   "folders.dialogFailed": "non è stato possibile aprire la finestra delle cartelle - incolla invece il percorso",
   "folders.forbiddenOwn": "questa cartella contiene (o si trova dentro) le impostazioni, il token e la chiave di questo programma - non può essere condivisa",

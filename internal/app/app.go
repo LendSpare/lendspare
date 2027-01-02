@@ -38,7 +38,7 @@ func openApp(cfg config) (*app, error) {
 	a := &app{cfg: cfg, mgr: mgr, pair: newPairer(mgr)}
 	a.files, _ = sharedFiles()
 	if a.files != nil {
-		mgr.onRemove = a.files.store.forgetConnection
+		mgr.onRemove = func(c connection) { a.files.store.forgetConnection(c.ID, accountKey(c)) }
 		a.files.provider = func(conn string) string {
 			if c, ok := mgr.get(conn); ok {
 				return hostOf(c.Origin)

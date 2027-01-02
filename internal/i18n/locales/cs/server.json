@@ -81,7 +81,7 @@
   "connect.title": "Připojit k {host}",
   "connect.tooManyAttempts": "Příliš mnoho pokusů. Počkejte několik minut a zkuste to znovu.",
   "connect.tooManyPending": "příliš mnoho připojení čeká na odpověď - nejprve jedno povolte nebo zrušte",
-  "folders.alreadyShared": "tato složka je již sdílena jako {name}",
+  "folders.alreadyShared": "tato složka už je v seznamu jako {name}",
   "folders.chooserFailed": "výběr složky se nepodařilo otevřít - vložte místo toho cestu",
   "folders.dialogFailed": "dialog složky se nepodařilo otevřít - vložte místo toho cestu",
   "folders.forbiddenOwn": "tato složka obsahuje (nebo je uvnitř) vlastní nastavení tohoto programu, jeho token a klíč - nelze ji sdílet",

@@ -81,7 +81,7 @@
   "connect.title": "Pripojiť k {host}",
   "connect.tooManyAttempts": "Príliš veľa pokusov. Počkajte niekoľko minút a skúste znova.",
   "connect.tooManyPending": "príliš veľa pripojení čaká na odpoveď - najprv jedno povoľte alebo zrušte",
-  "folders.alreadyShared": "tento priečinok je už zdieľaný ako {name}",
+  "folders.alreadyShared": "tento priečinok už je v zozname ako {name}",
   "folders.chooserFailed": "výber priečinka sa nepodarilo otvoriť - vložte radšej cestu",
   "folders.dialogFailed": "dialóg priečinka sa nepodarilo otvoriť - vložte radšej cestu",
   "folders.forbiddenOwn": "tento priečinok obsahuje (alebo je v ňom) vlastné nastavenia tohto programu, jeho token a kľúč - nedá sa zdieľať",
