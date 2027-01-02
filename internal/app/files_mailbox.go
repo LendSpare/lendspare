@@ -312,7 +312,11 @@ func (h *mailboxHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.notify(m)
 		h.mu.Unlock()
 	case action == "reply" && r.Method == http.MethodPost:
-		body, _ := io.ReadAll(io.LimitReader(r.Body, 9<<20))
+		body, err := io.ReadAll(io.LimitReader(r.Body, 9<<20))
+		if err != nil { // cut off on its way
+			http.Error(w, "bad reply", http.StatusBadRequest)
+			return
+		}
 		h.mu.Lock()
 		m.responses = append(m.responses, body)
 		m.done = m.done || r.URL.Query().Get("done") == "1"
