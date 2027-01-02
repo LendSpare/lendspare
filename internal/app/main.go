@@ -238,6 +238,7 @@ type daemon struct {
 
 	comfyPortFree bool // --comfy-port names no port: another may be taken
 	lastLLM       time.Time
+	llmUsed       map[string]time.Time // local models our chat jobs used, and when last (withoutOwnModels)
 
 	engineSwept bool        // the containers earlier jobs left are gone (leftovers.go)
 	quitting    atomic.Bool // shutdown has begun: no new ComfyUI, no report of the job it cut short
@@ -409,6 +410,7 @@ func (d *daemon) step() {
 			var foreign int
 			_, uuids := d.gpuChoice()
 			foreign, free = engine.GPUState(d.cfg.docker, uuids, d.cfg.containerName)
+			foreign = d.withoutOwnModels(foreign)
 			busy, hot = d.observeGPUIdle(foreign)
 		}
 		if busy {

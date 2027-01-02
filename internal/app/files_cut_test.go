@@ -24,8 +24,8 @@ func TestAChunkCutOnItsWayIsAskedForAgain(t *testing.T) {
 	defer srv.Close()
 
 	for name, transport := range map[string]filesTransport{
-		"relay":   &relayTransport{api: &apiClient{server: srv.URL, token: "t", http: srv.Client()}, session: "s"},
-		"mailbox": &mailboxTransport{base: srv.URL + "/" + strings.Repeat("a", 32), client: srv.Client()},
+		"relay":   &relayTransport{sessionHold: newSessionHold(make(chan struct{}, 1)), api: &apiClient{server: srv.URL, token: "t", http: srv.Client()}, session: "s"},
+		"mailbox": &mailboxTransport{sessionHold: newSessionHold(make(chan struct{}, 1)), base: srv.URL + "/" + strings.Repeat("a", 32), client: srv.Client()},
 	} {
 		got, _, err := transport.nextUp(0)
 		if err != nil || !bytes.Equal(got, whole) {

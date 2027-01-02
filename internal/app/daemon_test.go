@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const llamaDigest = "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72"
@@ -230,5 +231,36 @@ func TestPipelineEnvIsNeverRead(t *testing.T) {
 	d.reportAll()
 	if strings.Contains(logs.String(), "sk-ant-secret-value") {
 		t.Fatal("the secret reached a log line")
+	}
+}
+
+func TestAModelOurChatJobLoadedIsNotTheOwnersUse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/ps":
+			fmt.Fprint(w, `{"models":[{"name":"llama3.2:3b","size_vram":2621440000},{"name":"owners:70b","size_vram":8388608000}]}`)
+		case "/v1/chat/completions":
+			fmt.Fprint(w, `{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+		}
+	}))
+	defer srv.Close()
+	api := newMeshAPI(t)
+	d := &daemon{st: newStatus(), http: srv.Client(), llm: &llmServer{kind: "ollama", url: srv.URL}, api: api.client(),
+		cfg: config{jobTimeoutSec: 5, foreignBusyMB: 800}}
+	if got := d.withoutOwnModels(2806); got != 2806 {
+		t.Fatalf("before any chat job the model is the owner's: %d", got)
+	}
+	if err := d.runLLMJob(&job{GUID: "g-1", Kind: "llm", LLM: &jobLLM{Model: "llama3.2:3b"}, Payload: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.withoutOwnModels(2806); got != 306 {
+		t.Fatalf("our own model still counts: %d MB", got)
+	}
+	if got := d.withoutOwnModels(2806 + 8200); got != 306+8200 {
+		t.Fatalf("the owner's model must count: %d MB", got)
+	}
+	d.llmUsed["llama3.2:3b"] = time.Now().Add(-time.Hour)
+	if got := d.withoutOwnModels(2806); got != 2806 {
+		t.Fatalf("an hour later somebody else keeps it loaded: %d MB", got)
 	}
 }

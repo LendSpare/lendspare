@@ -100,6 +100,7 @@ func (d *daemon) yieldFor(j *job, usesGPU bool) *yieldError {
 	}
 	s := engine.Combine(allowed)
 	foreign, _ := engine.GPUState(d.cfg.docker, uuids, d.cfg.containerName, jobContainer(j))
+	foreign = d.withoutOwnModels(foreign)
 	d.gpuMu.Lock()
 	defer d.gpuMu.Unlock()
 	d.gpu = s
