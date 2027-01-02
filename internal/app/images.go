@@ -85,6 +85,7 @@ func (d *daemon) pullForJob(j *job, ref string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
 	}
+	log.Printf("[lendspare] job %s waits for its image: downloading %s", short(j.GUID), ref)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	stop := func(err error) error {
