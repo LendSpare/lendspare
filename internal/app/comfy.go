@@ -154,7 +154,14 @@ func (d *daemon) runComfyJob(j *job) (err error) {
 			return err
 		}
 	}
-	images, err := d.runComfy(j.GUID, j.WorkflowJSON, p, names, left)
+	if d.comfyOwned {
+		d.startGPUJob(d.comfyGPUs)
+		d.gpuMu.Lock()
+		d.guard.jobGrows = true // models swap in, and a batch is decoded at its end
+		d.gpuMu.Unlock()
+		defer d.endGPUJob()
+	}
+	images, err := d.runComfy(j, j.WorkflowJSON, p, names, left)
 	if errors.Is(err, errStopped) {
 		stopped = true
 		log.Printf("[lendspare] job %s stopped by the server", short(j.GUID))
@@ -268,8 +275,8 @@ func (d *daemon) comfyPost(endpoint string, body any) error {
 // runComfy fills the curated template's prompt/seed (an imported graph arrives filled in),
 // places uploaded input images, submits it to ComfyUI, waits for completion, and returns
 // the rendered PNGs. While it waits it keeps the job's lease: errStopped when the server
-// wants the job stopped.
-func (d *daemon) runComfy(guid, graph string, p comfyPayload, inputs map[string]string, left *comfyJobFiles) ([][]byte, error) {
+// wants the job stopped, a yieldError when the owner needs the computer back.
+func (d *daemon) runComfy(j *job, graph string, p comfyPayload, inputs map[string]string, left *comfyJobFiles) ([][]byte, error) {
 	if graph == "" || graph == "null" {
 		return nil, fmt.Errorf("job has no workflow graph")
 	}
@@ -320,9 +327,15 @@ func (d *daemon) runComfy(guid, graph string, p comfyPayload, inputs map[string]
 		if done {
 			return imgs, nil
 		}
-		if guid != "" && d.api != nil && time.Since(lastBeat) > heartbeatEvery {
+		if j != nil {
+			// The owner's own ComfyUI (--comfy-url) is not ours to watch on the card: only a pause counts.
+			if y := d.yieldFor(j, d.comfyOwned); y != nil {
+				return nil, y
+			}
+		}
+		if j != nil && d.api != nil && time.Since(lastBeat) > heartbeatEvery {
 			lastBeat = time.Now()
-			if !d.api.heartbeat(guid) {
+			if !d.api.heartbeat(j.GUID) {
 				return nil, errStopped
 			}
 		}

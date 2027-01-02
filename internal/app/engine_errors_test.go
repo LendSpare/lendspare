@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,11 +93,11 @@ func TestChatErrorsDoNotQuoteTheRequest(t *testing.T) {
 	}))
 	defer srv.Close()
 	payload := json.RawMessage(`{"messages":[{"role":"user","content":"` + buyerPrompt + `"}]}`)
-	_, err := chatCompletion(srv.Client(), srv.URL, "m", payload)
+	_, err := chatCompletion(context.Background(), srv.Client(), srv.URL, "m", payload)
 	if err == nil || err.Error() != "local model 400 (invalid_request_error)" {
 		t.Fatalf("got %v", err)
 	}
-	_, err = chatCompletion(srv.Client(), srv.URL, "m", json.RawMessage(`Roe{`))
+	_, err = chatCompletion(context.Background(), srv.Client(), srv.URL, "m", json.RawMessage(`Roe{`))
 	if err == nil || strings.Contains(err.Error(), "R") {
 		t.Fatalf("a bad payload error quotes it: %v", err)
 	}
@@ -168,7 +169,7 @@ func TestARefusedComfyPromptReachesNeitherTheLogNorTheServer(t *testing.T) {
 	}))
 	defer comfy.Close()
 	api := newMeshAPI(t)
-	d := &daemon{http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 5}, api: api.client()}
+	d := &daemon{st: newStatus(), http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 5}, api: api.client()}
 	logged := captureLog(t)
 	d.process(&job{GUID: "g-1234567890", Kind: "comfy", WorkflowJSON: `{"6":{"class_type":"CLIPTextEncode","inputs":{"text":"{{prompt}}"}}}`,
 		Payload: json.RawMessage(`{"prompt":"` + buyerPrompt + `"}`)})
@@ -211,7 +212,7 @@ func TestAComfyRenderThatFailsIsAFailureAndRestartsComfy(t *testing.T) {
 	removed, stopped := fakeComfyCleanup(t, nil)
 	comfy := slowComfy(t, true)
 	api := newMeshAPI(t)
-	d := &daemon{http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 5}, api: api.client()}
+	d := &daemon{st: newStatus(), http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 5}, api: api.client()}
 	d.process(&job{GUID: "g-1234567890", Kind: "comfy", WorkflowJSON: `{"2":{"class_type":"ImageInvert","inputs":{}}}`})
 	if got := fmt.Sprint(api.last()["error"]); got != "comfy execution error: node 2 ImageInvert: RuntimeError" {
 		t.Fatalf("sent %q", got)

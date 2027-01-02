@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -73,7 +74,7 @@ func TestChatProxiesUnderTheLocalNameAndNormalisesUsage(t *testing.T) {
 	srv := fakeOllama(t, &seen)
 	defer srv.Close()
 	payload := json.RawMessage(`{"messages":[{"role":"user","content":"Capital of France?"}],"temperature":0,"seed":42,"max_completion_tokens":20,"stream":true}`)
-	answer, err := chatCompletion(srv.Client(), srv.URL, "llama3.2:3b", payload)
+	answer, err := chatCompletion(context.Background(), srv.Client(), srv.URL, "llama3.2:3b", payload)
 	if err != nil {
 		t.Fatal(err)
 	}
