@@ -132,8 +132,15 @@ func (r *relayTransport) nextUp(n uint64) ([]byte, bool, error) {
 			time.Sleep(time.Second)
 			continue
 		}
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, filesChunkMax+4096))
+		data, err := io.ReadAll(io.LimitReader(resp.Body, filesChunkMax+4096))
 		resp.Body.Close()
+		if err != nil { // the line broke in the middle of the chunk: it is still there, ask again
+			if failures++; failures > 5 {
+				return nil, false, err
+			}
+			time.Sleep(time.Second)
+			continue
+		}
 		switch resp.StatusCode {
 		case http.StatusOK:
 			return data, resp.Header.Get("X-Mesh-Last") == "1", nil
