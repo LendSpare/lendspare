@@ -65,6 +65,9 @@ func TestAConnectionAloneOffersNothing(t *testing.T) {
 	if v := out["connections"].([]map[string]any)[0]; v["offersNothing"] != true || v["state"] != stateConnected {
 		t.Fatalf("the page is told %v", v)
 	}
+	if out["computingOff"] == nil {
+		t.Fatal("the page is not told that computing is off")
+	}
 	if err := post(t, s, "/api/shares/grant", map[string]any{"name": "Docs", "connection": c.ID, "granted": true}); err != nil {
 		t.Fatal(err)
 	}

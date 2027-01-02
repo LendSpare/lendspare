@@ -625,7 +625,7 @@ details.fix { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 
     var c = state.compute;
     $('compute').hidden = !c;
     if (!c) return;
-    var chip = c.paused ? ['warn', t('page.connections.paused')] : c.outsideHours ? ['warn', t('page.compute.outsideHours')] : c.ownerBusy ? ['warn', t('page.compute.ownerBusy')] : c.hot ? ['bad', t('page.compute.hot')] : ['ok', t('page.compute.on')];
+    var chip = c.paused ? ['warn', t('page.connections.paused')] : c.outsideHours ? ['warn', t('page.compute.outsideHours')] : c.ownerBusy ? ['warn', t('page.compute.ownerBusy')] : c.hot ? ['bad', t('page.compute.hot')] : state.computingOff ? ['', state.computingOff] : ['ok', t('page.compute.on')];
     $('c-state').className = 'chip ' + chip[0]; $('c-state').textContent = chip[1];
     var why = c.outsideHours && !c.paused ? [t('page.compute.onlyBetween', {from: c.hoursFrom, until: c.hoursUntil})] : [];
     if (c.lastYield) why.push(t('page.compute.lastYield', {reason: c.lastYield}));
