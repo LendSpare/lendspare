@@ -186,6 +186,14 @@ func Main() {
 	if cfg.settings && openRunningSettings() {
 		return // the running instance's page is open
 	}
+	if !wantTray(&cfg) && os.Getenv(restartedEnv) == "" {
+		// Two at once would take each job twice and write over each other's settings. (The tray
+		// has a lock of its own.)
+		if l, err := openLocalAPI(); err == nil && l.get("/api/state", nil) == nil {
+			attachConsole()
+			log.Fatal("LendSpare is already running here: `lendspare status` shows what it does")
+		}
+	}
 	a, err := openApp(cfg)
 	if err != nil {
 		log.Fatalf("lendspare: %v", err)

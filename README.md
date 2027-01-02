@@ -39,6 +39,7 @@ lendspare connect [--provider <host>] [--code XXXX-XXXX]
 lendspare connections          list connections (never prints a token)
 lendspare disconnect <id>      ask the provider to end it, then delete its token
 lendspare --settings           open the settings page
+lendspare autostart [on|off]   start when you log in (Windows, macOS, Linux with systemd)
 lendspare help                 every command
 lendspare --version
 ```
@@ -65,26 +66,16 @@ lendspare setup [--test-gpu]           Docker/Podman and the card, with the comm
 lendspare settings                     the page's address, and the SSH tunnel to open it from a desktop
 ```
 
-To keep it running, a systemd user service (no root; `loginctl enable-linger` keeps it up while you are logged out):
+To keep it running:
 
 ```
-mkdir -p ~/.config/systemd/user
-cat > ~/.config/systemd/user/lendspare.service <<'EOF'
-[Unit]
-Description=LendSpare
-After=network-online.target
-
-[Service]
-ExecStart=%h/.local/bin/lendspare --no-tray
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-EOF
-systemctl --user daemon-reload
-systemctl --user enable --now lendspare
-sudo loginctl enable-linger $USER
+lendspare autostart on                 a systemd service of your own account (no root)
+systemctl --user start lendspare       start it now; its messages: journalctl --user -u lendspare
+loginctl enable-linger                 keep it while you are logged out, and start it with the computer
 ```
+
+The service keeps the `LENDSPARE_...` variables set when you switch it on; for command-line options, edit
+`~/.config/systemd/user/lendspare.service`.
 
 ## Folders
 
