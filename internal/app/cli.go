@@ -139,6 +139,7 @@ func cliConnect(a *app, provider, code string, yes bool, in io.Reader, w io.Writ
 			code = strings.TrimSpace(line)
 		}
 	}
+	provider = strings.TrimSuffix(strings.TrimPrefix(provider, "https://"), "/") // pasted from a browser
 	var v map[string]any
 	var err error
 	if code != "" {
