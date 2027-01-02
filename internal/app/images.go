@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"log"
 	"os/exec"
@@ -22,6 +23,8 @@ type imageLoader struct {
 	mu      sync.Mutex
 	ref     string // being downloaded now, "" when none is
 	retryAt map[string]time.Time
+	cmd     *exec.Cmd // the running download
+	stopped bool      // LendSpare is quitting
 }
 
 // imagePresent and pullCommand are the engine's two answers a download needs (variables so
@@ -55,19 +58,45 @@ func (l *imageLoader) ready(docker, ref string) bool {
 
 func (l *imageLoader) pull(docker, ref string) {
 	started := time.Now()
-	out, err := pullCommand(docker, ref).CombinedOutput()
+	cmd := pullCommand(docker, ref)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	l.mu.Lock()
+	if l.stopped {
+		l.mu.Unlock()
+		return
+	}
+	err := cmd.Start()
+	l.cmd = cmd
+	l.mu.Unlock()
+	if err == nil {
+		err = cmd.Wait()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.ref = ""
+	l.ref, l.cmd = "", nil
+	if l.stopped {
+		return
+	}
 	if err != nil {
 		if l.retryAt == nil {
 			l.retryAt = map[string]time.Time{}
 		}
 		l.retryAt[ref] = time.Now().Add(imagePullRetry)
-		log.Printf("[lendspare] downloading %s failed: %v: %s - trying again in %s", ref, err, lastLine(out), imagePullRetry)
+		log.Printf("[lendspare] downloading %s failed: %v: %s - trying again in %s", ref, err, lastLine(out.Bytes()), imagePullRetry)
 		return
 	}
 	log.Printf("[lendspare] downloaded %s in %s", ref, time.Since(started).Round(time.Second))
+}
+
+// stop ends the download for good: nobody expects gigabytes to go on arriving after quitting.
+func (l *imageLoader) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stopped = true
+	if l.cmd != nil && l.cmd.Process != nil {
+		_ = l.cmd.Process.Kill()
+	}
 }
 
 func (l *imageLoader) downloading() bool {
@@ -84,6 +113,11 @@ func (d *daemon) pullForJob(j *job, ref string) error {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
+	}
+	d.starting.Store(cmd.Process) // quitting ends it
+	defer d.starting.Store(nil)
+	if d.quitting.Load() {
+		_ = cmd.Process.Kill()
 	}
 	log.Printf("[lendspare] job %s waits for its image: downloading %s", short(j.GUID), ref)
 	done := make(chan error, 1)

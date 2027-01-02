@@ -234,7 +234,7 @@ type daemon struct {
 	comfyURL   string
 	comfyOwned bool                       // we start/stop the curated container
 	owner      string                     // marks our containers, networks and job directories (leftovers.go)
-	starting   atomic.Pointer[os.Process] // a ComfyUI start that may still be downloading
+	starting   atomic.Pointer[os.Process] // a ComfyUI start or a job's image that may still be downloading
 
 	comfyPortFree bool // --comfy-port names no port: another may be taken
 	lastLLM       time.Time
@@ -566,6 +566,7 @@ func (d *daemon) shutdown() {
 	if p := d.starting.Load(); p != nil {
 		_ = p.Kill()
 	}
+	d.images.stop()
 	d.removeJobLeftovers()
 	os.Exit(0)
 }

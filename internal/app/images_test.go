@@ -124,3 +124,19 @@ func TestAJobKeepsItsLeaseWhileItsImageDownloads(t *testing.T) {
 		t.Fatalf("submitted %v", api.last())
 	}
 }
+
+func TestQuittingEndsTheDownload(t *testing.T) {
+	pulls := fakePull(t, "slow", func() bool { return false })
+	var l imageLoader
+	l.ready("docker", "comfy:1")
+	waitUntil(t, "the start", func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.cmd != nil })
+	stopped := time.Now()
+	l.stop()
+	waitUntil(t, "the end", func() bool { return !l.downloading() })
+	if time.Since(stopped) > 2*time.Second {
+		t.Fatal("the download went on after quitting")
+	}
+	if len(l.retryAt) != 0 || pulls.Load() != 1 {
+		t.Fatal("a download ended by quitting counts as a failed one")
+	}
+}
