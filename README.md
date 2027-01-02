@@ -37,7 +37,7 @@ all of them are always listed. Removing or pausing one never touches another.
 lendspare                      run (tray on a desktop, the console on a server)
 lendspare connect [--provider <host>] [--code XXXX-XXXX]
 lendspare connections          list connections (never prints a token)
-lendspare disconnect <id>      ask the provider to end it, then delete its token
+lendspare disconnect <connection>   its id or host: ask the provider to end it, then delete its token
 lendspare --settings           open the settings page
 lendspare autostart [on|off]   start when you log in (Windows, macOS, Linux with systemd)
 lendspare help                 every command
@@ -46,20 +46,22 @@ lendspare --version
 
 ### A server without a screen
 
-Everything the settings page does has a command. They ask the LendSpare that is running, through the same
+What a server needs from the settings page has a command; only the language, direct transfers and pausing one
+connection are on the page alone. The commands ask the LendSpare that is running, through the same
 loopback page and its token (in the private `settings-url` file), so run them as the same user:
 
 ```
 lendspare status                       computing, cards, connections, folders, firewall
-lendspare compute <connection id> on   offer computing to a connection (off after connect)
+lendspare compute <connection> on      offer it computing (off after connect); <connection> is its host or id
 lendspare pause | resume               a running job is handed back unbilled
 lendspare gpus                         the NVIDIA cards; [x] = LendSpare may use it
 lendspare gpus off 1                   keep card 1 for yourself (number or UUID; `all`)
 lendspare limits --max-temp 80 --busy-load 30
 lendspare limits --only-between 22:00-07:00   computing hours; `--only-between off` for any time
 lendspare folders add /srv/backups [name]
-lendspare folders grant <name> <connection id>
-lendspare folders set <name> write=on delete=off paused=off
+lendspare folders grant <name> <connection>
+lendspare folders again <connection>   share again what it had before you disconnected (or `again <connection> none`)
+lendspare folders set <name> write=on delete=off paused=off quota=20GB conflict=ask|newer|never programs=off hidden=off
 lendspare questions                    sites waiting for your approval
 lendspare answer <id> allow|deny
 lendspare setup [--test-gpu]           Docker/Podman and the card, with the commands to fix them
@@ -81,7 +83,7 @@ The service keeps the `LENDSPARE_...` variables set when you switch it on; for c
 
 Choose a folder on the settings page (never from a website). By default it is read-only, with a quota. Under each
 folder you tick the sites it is shared with; with none ticked no site is told about it. A folder can be paused for all
-sites at once. After you disconnect a site and connect the same account again, the page offers to share the same
+sites at once. After you disconnect a site and connect the same account again, the page (and `lendspare connect`) offers to share the same
 folders; it never does so by itself.
 
 Being connected alone shares nothing: until computing is on or a folder is shared, LendSpare does not contact the

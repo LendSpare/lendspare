@@ -23,7 +23,12 @@ func sharingApp(t *testing.T) (*app, *settingsServer, connection, *fakeProvider)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &app{mgr: m, pair: newPairer(m), files: &filesService{store: store, asker: newAsker(store, nil), activity: newActivityLog(""), usage: newUsageTracker()}}
+	key, err := loadFilesKey(filepath.Join(dir, "files.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{mgr: m, pair: newPairer(m), files: &filesService{key: key, store: store, asker: newAsker(store, nil), activity: newActivityLog(""), usage: newUsageTracker(),
+		parts: openPartStore(filepath.Join(dir, "files-parts.json"))}}
 	m.onRemove = func(c connection) { store.forgetConnection(c.ID, accountKey(c)) }
 	docs := filepath.Join(dir, "docs")
 	_ = os.MkdirAll(docs, 0o755)

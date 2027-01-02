@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -53,7 +54,7 @@ func TestCLIStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"LendSpare 1.0.1: Waiting for jobs", "Blocked by a firewall", "Computing: on",
+	for _, want := range []string{"LendSpare 1.0.1: Waiting for jobs", "Blocked by a firewall", "Computing: off: offered to no connection",
 		"[x] 0  RTX 4090  load 3 %  memory 0.5 / 24.0 GB  45 °C", "[ ] 1  RTX 3060", "SLOWING ITSELF DOWN",
 		"c1  lendspare.com  connected  computing=off", "1 question(s) waiting"} {
 		if !strings.Contains(out, want) {
@@ -113,8 +114,10 @@ func TestCLIPauseComputeAndAnswer(t *testing.T) {
 }
 
 func TestCLIFolders(t *testing.T) {
+	abs, _ := filepath.Abs("/srv/site") // with a drive on Windows
+	path, _ := json.Marshal(abs)
 	f, out, err := runFake(t, "folders", "add", "/srv/site")
-	if err != nil || f.posts[0] != `/api/shares {"name":"","path":"/srv/site","typed":true}` || !strings.Contains(out, "read-only") {
+	if err != nil || f.posts[0] != `/api/shares {"name":"","path":`+string(path)+`,"typed":true}` || !strings.Contains(out, "read-only") {
 		t.Fatalf("add: %v %q %v", f.posts, out, err)
 	}
 	if f, _, _ = runFake(t, "folders", "grant", "site", "c1"); f.posts[0] != `/api/shares/grant {"connection":"c1","granted":true,"name":"site"}` {
