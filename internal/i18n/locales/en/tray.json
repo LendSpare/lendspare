@@ -25,6 +25,7 @@
   "status.paused": "Paused",
   "status.gettingReady": "Getting ready",
   "status.readyWaiting": "Ready - waiting for jobs",
+  "status.downloadingImage": "Downloading the image generator (a large file) - other jobs go on meanwhile",
   "status.working": "Working on a job",
   "status.noConnectionCanRun": "No connection can run - see Connections and folders",
   "status.computingOff": "Computing is off",
