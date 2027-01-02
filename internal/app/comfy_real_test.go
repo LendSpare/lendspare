@@ -456,7 +456,7 @@ func TestComfyRealJobsLeaveNothingBehind(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.d.runComfy("", j.WorkflowJSON, comfyPayload{Params: json.RawMessage(`{}`)}, names, left); err != nil {
+		if _, err := c.d.runComfy(nil, j.WorkflowJSON, comfyPayload{Params: json.RawMessage(`{}`)}, names, left); err != nil {
 			t.Fatal(err)
 		}
 		if len(c.files()) == len(c.before) || len(c.history()) == 0 {

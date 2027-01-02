@@ -2,9 +2,11 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -115,6 +117,13 @@ func modelKey(s *llmServer) string {
 	return strings.Join(parts, ",")
 }
 
+// A chat's buyer waits about a minute: the server hears from a running answer more often than
+// from a long job, so one it gave up on is not written to the end.
+var (
+	llmPollEvery      = time.Second
+	llmHeartbeatEvery = 15 * time.Second
+)
+
 // runLLMJob proxies a chat job to the local server and submits the OpenAI-shaped answer.
 func (d *daemon) runLLMJob(j *job) error {
 	if d.llm == nil {
@@ -127,9 +136,42 @@ func (d *daemon) runLLMJob(j *job) error {
 	if model == "" {
 		return fmt.Errorf("this machine does not hold the weights for %s", j.Workflow)
 	}
-	answer, err := chatCompletion(&http.Client{Timeout: time.Duration(d.cfg.jobTimeoutSec) * time.Second}, d.llm.url, model, j.Payload)
-	if err != nil {
-		return err
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(d.cfg.jobTimeoutSec)*time.Second)
+	defer cancel()
+	type result struct {
+		answer map[string]any
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		answer, err := chatCompletion(ctx, &http.Client{}, d.llm.url, model, j.Payload)
+		done <- result{answer, err}
+	}()
+	// Ending the request (the deferred cancel) makes the model server stop writing.
+	lastBeat := time.Now()
+	tick := time.NewTicker(llmPollEvery)
+	defer tick.Stop()
+	var answer map[string]any
+	for answer == nil {
+		select {
+		case r := <-done:
+			if r.err != nil {
+				return r.err
+			}
+			answer = r.answer
+		case <-tick.C:
+			// The model server is the owner's own program: a pause counts, the card's memory does not.
+			if y := d.yieldFor(j, false); y != nil {
+				return y
+			}
+			if time.Since(lastBeat) > llmHeartbeatEvery {
+				lastBeat = time.Now()
+				if !d.api.heartbeat(j.GUID) {
+					log.Printf("[lendspare] job %s stopped by the server", short(j.GUID))
+					return nil
+				}
+			}
+		}
 	}
 	return d.api.submit(map[string]any{"job": j.GUID, "json": answer})
 }
@@ -137,7 +179,7 @@ func (d *daemon) runLLMJob(j *job) error {
 // chatCompletion sends the buyer's request (only the forwarded fields, as the server
 // built it) to the local /v1/chat/completions under the local model name, and returns
 // the answer with `usage` normalised to OpenAI's prompt/completion token counts.
-func chatCompletion(client *http.Client, base, model string, payload json.RawMessage) (map[string]any, error) {
+func chatCompletion(ctx context.Context, client *http.Client, base, model string, payload json.RawMessage) (map[string]any, error) {
 	req := map[string]any{}
 	if len(payload) > 0 {
 		if json.Unmarshal(payload, &req) != nil {
@@ -153,7 +195,12 @@ func chatCompletion(client *http.Client, base, model string, payload json.RawMes
 		delete(req, "max_completion_tokens")
 	}
 	body, _ := json.Marshal(req)
-	resp, err := client.Post(base+"/v1/chat/completions", "application/json", bytes.NewReader(body))
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	hr.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(hr)
 	if err != nil {
 		return nil, err
 	}

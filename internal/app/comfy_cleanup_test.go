@@ -28,7 +28,7 @@ func TestComfyJobLeavesNoFilesHistoryOrCacheBehind(t *testing.T) {
 	d := &daemon{http: c.Client(), comfyURL: c.URL, cfg: config{jobTimeoutSec: 5}}
 	left := &comfyJobFiles{}
 	left.add("input", "", "uploaded-image.png")
-	if _, err := d.runComfy("", `{"1":{"class_type":"SaveImage","inputs":{}}}`, comfyPayload{Prompt: "x"}, nil, left); err != nil {
+	if _, err := d.runComfy(nil, `{"1":{"class_type":"SaveImage","inputs":{}}}`, comfyPayload{Prompt: "x"}, nil, left); err != nil {
 		t.Fatal(err)
 	}
 	d.finishComfyJob(left, false)
@@ -110,7 +110,7 @@ func TestTheServerCanStopAComfyJob(t *testing.T) {
 	api.mu.Lock()
 	api.stop = true
 	api.mu.Unlock()
-	d := &daemon{http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 30}, api: api.client()}
+	d := &daemon{st: newStatus(), http: comfy.Client(), comfyURL: comfy.URL, cfg: config{jobTimeoutSec: 30}, api: api.client()}
 	if err := d.runComfyJob(&job{GUID: "g-1", Kind: "comfy", WorkflowJSON: `{"1":{"class_type":"SaveImage","inputs":{}}}`}); err != nil {
 		t.Fatalf("a stopped job is not a failure to report: %v", err)
 	}
