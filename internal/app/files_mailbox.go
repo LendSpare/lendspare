@@ -46,12 +46,13 @@ func (m mailboxPath) usable() bool {
 }
 
 type mailboxTransport struct {
+	*sessionHold
 	base   string
 	client *http.Client
 }
 
-func newMailboxTransport(m mailboxPath) *mailboxTransport {
-	return &mailboxTransport{base: strings.TrimRight(m.URL, "/") + "/" + m.Token,
+func newMailboxTransport(m mailboxPath, hold *sessionHold) *mailboxTransport {
+	return &mailboxTransport{sessionHold: hold, base: strings.TrimRight(m.URL, "/") + "/" + m.Token,
 		client: &http.Client{Timeout: 60 * time.Second, Transport: newFirewallTransport(nil), CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errors.New("a mailbox does not redirect")
 		}}}
@@ -89,22 +90,37 @@ func (m *mailboxTransport) reply(sealed []byte, done bool) error {
 func (m *mailboxTransport) nextUp(n uint64) ([]byte, bool, error) {
 	started := time.Now()
 	for failures := 0; ; {
-		resp, err := m.client.Get(fmt.Sprintf("%s/up/%d?wait=15", m.base, n))
+		if m.left() {
+			return nil, false, errSuperseded
+		}
+		req, _ := http.NewRequestWithContext(m.ctx, http.MethodGet, fmt.Sprintf("%s/up/%d?wait=15", m.base, n), nil)
+		resp, err := m.client.Do(req)
 		if err != nil {
 			if failures++; failures > 5 {
 				return nil, false, err
 			}
-			time.Sleep(time.Second)
+			m.pause(time.Second)
 			continue
 		}
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, filesChunkMax+4096))
+		data, err := io.ReadAll(io.LimitReader(resp.Body, filesChunkMax+4096))
 		resp.Body.Close()
+		if err != nil { // cut in the middle of the chunk: it is still there to be asked for again
+			if failures++; failures > 5 {
+				return nil, false, err
+			}
+			m.pause(time.Second)
+			continue
+		}
 		switch resp.StatusCode {
 		case http.StatusOK:
+			m.work()
 			return data, resp.Header.Get("X-Mesh-Last") == "1", nil
 		case http.StatusNoContent:
 			if time.Since(started) > 10*time.Minute {
 				return nil, false, errors.New("the site stopped sending")
+			}
+			if time.Since(started) > parkAfter {
+				m.park()
 			}
 		case http.StatusNotFound, http.StatusGone:
 			return nil, false, errSessionClosed
@@ -112,7 +128,7 @@ func (m *mailboxTransport) nextUp(n uint64) ([]byte, bool, error) {
 			if failures++; failures > 5 {
 				return nil, false, fmt.Errorf("mailbox chunk %d: %d", n, resp.StatusCode)
 			}
-			time.Sleep(time.Second)
+			m.pause(time.Second)
 		}
 	}
 }
@@ -120,33 +136,40 @@ func (m *mailboxTransport) nextUp(n uint64) ([]byte, bool, error) {
 func (m *mailboxTransport) putDown(n uint64, data []byte, last bool) error {
 	started := time.Now()
 	for failures := 0; ; {
-		req, _ := http.NewRequest(http.MethodPut, fmt.Sprintf("%s/down/%d?last=%s", m.base, n, boolDigit(last)), bytes.NewReader(data))
+		if m.left() {
+			return errSuperseded
+		}
+		req, _ := http.NewRequestWithContext(m.ctx, http.MethodPut, fmt.Sprintf("%s/down/%d?last=%s", m.base, n, boolDigit(last)), bytes.NewReader(data))
 		req.Header.Set("Content-Type", "application/octet-stream")
 		resp, err := m.client.Do(req)
 		if err != nil {
 			if failures++; failures > 5 {
 				return err
 			}
-			time.Sleep(time.Second)
+			m.pause(time.Second)
 			continue
 		}
 		_, _ = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 		switch {
 		case resp.StatusCode < 300:
+			m.work()
 			return nil
 		case resp.StatusCode == http.StatusTooManyRequests:
 			if time.Since(started) > 10*time.Minute {
 				return errors.New("the site stopped reading")
 			}
-			time.Sleep(300 * time.Millisecond)
+			if time.Since(started) > parkAfter {
+				m.park()
+			}
+			m.pause(300 * time.Millisecond)
 		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
 			return errSessionClosed
 		default:
 			if failures++; failures > 5 {
 				return fmt.Errorf("mailbox chunk %d: %d", n, resp.StatusCode)
 			}
-			time.Sleep(time.Second)
+			m.pause(time.Second)
 		}
 	}
 }
@@ -161,7 +184,7 @@ func pickTransport(arrived filesTransport, paths []mailboxPath) (filesTransport,
 		if !p.usable() {
 			continue
 		}
-		m := newMailboxTransport(p)
+		m := newMailboxTransport(p, holdOf(arrived))
 		if err := m.hello(); err == nil {
 			return m, "mailbox " + hostOf(p.URL)
 		}

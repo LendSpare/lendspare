@@ -149,7 +149,7 @@ func (r *partRec) sameVersion(rev string, req *opRequest) bool {
 
 // claim makes the caller the owner of the part of this upload, new or continued. A session
 // still holding it is over: the site has come back, so nothing listens to that one any more.
-func (ps *partStore) claim(root *os.Root, key partKey, rev string, req *opRequest, replaces string) (*partFile, error) {
+func (ps *partStore) claim(root *os.Root, key partKey, rev string, req *opRequest, replaces string, leave func()) (*partFile, error) {
 	var r *partRec
 	for {
 		ps.mu.Lock()
@@ -168,10 +168,13 @@ func (ps *partStore) claim(root *os.Root, key partKey, rev string, req *opReques
 		r.io.Unlock() // removed while we waited
 	}
 	defer r.io.Unlock()
-	if r.owner != nil {
-		r.owner.settle()
+	if old := r.owner; old != nil {
+		old.settle()
+		if old.leave != nil {
+			old.leave()
+		}
 	}
-	p := &partFile{ps: ps, rec: r, root: root}
+	p := &partFile{ps: ps, rec: r, root: root, leave: leave}
 	if r.Name != "" && (!r.sameVersion(rev, req) || r.expired() || !p.reopen()) {
 		_ = root.Remove(osRel(r.Name))
 		ps.mu.Lock()
@@ -267,6 +270,8 @@ type partFile struct {
 	at   int64 // bytes written, confirmed or not
 	hash hash.Hash
 	sum  string // of the whole blocks written
+	// leave ends the wait for this session's site once another session has the part.
+	leave func()
 }
 
 func (p *partFile) offset() int64 { return p.at }
