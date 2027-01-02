@@ -26,6 +26,7 @@
   "status.paused": "Wstrzymano",
   "status.gettingReady": "Przygotowywanie",
   "status.readyWaiting": "Gotowy - czeka na zadania",
+  "status.downloadingImage": "Pobieranie generatora obrazów (duży plik) - pozostałe zadania są nadal wykonywane",
   "status.working": "Wykonuje zadanie",
   "status.noConnectionCanRun": "Żadne połączenie nie może działać - zobacz Połączenia i foldery",
   "status.computingOff": "Obliczenia wyłączone",

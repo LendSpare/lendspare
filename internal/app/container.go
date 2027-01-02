@@ -45,7 +45,15 @@ var heartbeatEvery = time.Minute
 func (d *daemon) runContainerJob(j *job) error {
 	var payload map[string]any
 	_ = json.Unmarshal(j.Payload, &payload)
-	ref, err := ensureImage(d.cfg.docker, j.DockerImage, j.DockerDigest)
+	ref, err := d.ensureImage(j)
+	if errors.Is(err, errStopped) {
+		log.Printf("[lendspare] job %s stopped by the server", short(j.GUID))
+		return nil
+	}
+	var handBack *yieldError
+	if errors.As(err, &handBack) || (err != nil && d.quitting.Load()) {
+		return err
+	}
 	if err != nil {
 		if j.Kind == "grader" {
 			// Our own grading infrastructure failed: say so, it is not the seller's fault.
@@ -54,7 +62,7 @@ func (d *daemon) runContainerJob(j *job) error {
 		return err
 	}
 
-	dir, err := os.MkdirTemp(d.cfg.workDir, jobDirPrefix)
+	dir, err := os.MkdirTemp(d.cfg.workDir, jobDirPattern(d.owner))
 	if err != nil {
 		return err
 	}
@@ -97,7 +105,7 @@ func (d *daemon) runContainerJob(j *job) error {
 	network := "none"
 	env := []string{}
 	if j.Kind == "pipeline" && len(j.EgressHosts) > 0 {
-		net, proxy, cleanup, err := setupEgress(d.cfg.docker, short(j.GUID), j.EgressHosts)
+		net, proxy, cleanup, err := setupEgress(d.cfg.docker, d.owner, short(j.GUID), j.EgressHosts)
 		if err != nil {
 			return fmt.Errorf("egress proxy: %w", err)
 		}
@@ -116,6 +124,7 @@ func (d *daemon) runContainerJob(j *job) error {
 		"-v", taskDir + ":/task" + engine.MountOpt(d.cfg.docker, "ro"), "-v", outDir + ":/out" + engine.MountOpt(d.cfg.docker, ""),
 		"-e", "MESH_KIND=" + j.Kind, "-e", "MESH_JOB=/task/job.json",
 		"-e", fmt.Sprintf("MESH_TIME_LIMIT_SEC=%d", limits.timeSec)}
+	args = append(args, ownerArgs(d.owner)...)
 	for _, e := range env {
 		args = append(args, "-e", e)
 	}
@@ -366,7 +375,8 @@ func contentTypeOf(name string) string {
 // ensureImage returns what to `docker run`: the image when its local id or a repo
 // digest matches the pinned digest (or nothing is pinned and it is present), else the
 // image pulled by digest. A local build is pinned by its image id (`sha256:…`).
-func ensureImage(docker, image, digest string) (string, error) {
+func (d *daemon) ensureImage(j *job) (string, error) {
+	docker, image, digest := d.cfg.docker, j.DockerImage, j.DockerDigest
 	if image == "" {
 		return "", fmt.Errorf("job names no image")
 	}
@@ -385,18 +395,24 @@ func ensureImage(docker, image, digest string) (string, error) {
 	if digest != "" {
 		ref = repo + "@" + digest
 	}
-	if b, err := proc.Command(docker, "pull", ref).CombinedOutput(); err != nil {
-		if present {
-			return "", fmt.Errorf("local %s does not match the pinned digest %s", image, digest)
-		}
-		return "", fmt.Errorf("pull %s: %w %s", ref, err, truncate(string(b), 200))
+	// By digest it may be here already, under no tag: then nobody has to be asked for it.
+	if digest != "" && imagePresent(docker, ref) {
+		return ref, nil
+	}
+	err = d.pullForJob(j, ref)
+	var y *yieldError
+	if err != nil && present && !errors.As(err, &y) && !errors.Is(err, errStopped) {
+		return "", fmt.Errorf("local %s does not match the pinned digest %s, and %w", image, digest, err)
+	}
+	if err != nil {
+		return "", err
 	}
 	return ref, nil
 }
 
 // setupEgress creates an internal network for one job and an allow-list proxy on it
 // that is also attached to the default bridge: the job container's only way out.
-func setupEgress(docker, id string, hosts []string) (network, proxy string, cleanup func(), err error) {
+func setupEgress(docker, owner, id string, hosts []string) (network, proxy string, cleanup func(), err error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", "", nil, err
@@ -408,12 +424,13 @@ func setupEgress(docker, id string, hosts []string) (network, proxy string, clea
 		_ = proc.Command(docker, "network", "rm", network).Run()
 	}
 	cleanup()
-	if b, err := proc.Command(docker, "network", "create", "--internal", network).CombinedOutput(); err != nil {
+	if b, err := proc.Command(docker, append(append([]string{"network", "create", "--internal"}, ownerArgs(owner)...), network)...).CombinedOutput(); err != nil {
 		return "", "", nil, fmt.Errorf("network: %w %s", err, truncate(string(b), 200))
 	}
 	// Default network (docker's "bridge", podman's "podman"): the one with a way out.
 	args := []string{"run", "-d", "--name", proxyName, "--memory", "128m",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges"}
+	args = append(args, ownerArgs(owner)...)
 	proxyArgs := []string{"--egress-proxy", "--listen=:3128", "--allow=" + strings.Join(hosts, ",")}
 	if img := engine.SelfImage(); img != "" {
 		// Containerised daemon: the sidecar is this very image.

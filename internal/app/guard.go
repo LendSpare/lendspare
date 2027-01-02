@@ -29,6 +29,7 @@ type gpuGuard struct {
 	jobStart  time.Time
 	jobBase   int       // the most memory our job used while warming up
 	jobHigh   int       // consecutive samples above jobBase + foreignBusyMB
+	jobGrows  bool      // our job's own memory comes in steps, late ones too: growth says nothing
 	busyUntil time.Time // a job was handed back for the owner: busy until then, whatever the load says
 
 	last   engine.Sample
@@ -107,7 +108,7 @@ func (g *gpuGuard) observeIdle(s engine.Sample, foreignMB int, ownWork bool, now
 
 // startJob marks the start of a job that uses the card.
 func (g *gpuGuard) startJob(now time.Time) {
-	g.jobStart, g.jobBase, g.jobHigh = now, -1, 0
+	g.jobStart, g.jobBase, g.jobHigh, g.jobGrows = now, -1, 0, false
 }
 
 // observeJob is a sample while our job runs: true when the owner started using the card.
@@ -117,7 +118,7 @@ func (g *gpuGuard) observeJob(s engine.Sample, foreignMB int, now time.Time) boo
 		g.busyUntil = now.Add(holdAfterYield)
 		return true
 	}
-	if s.MemUsedMB < 0 || g.jobStart.IsZero() {
+	if s.MemUsedMB < 0 || g.jobStart.IsZero() || g.jobGrows {
 		return false
 	}
 	if now.Sub(g.jobStart) < jobWarmup {

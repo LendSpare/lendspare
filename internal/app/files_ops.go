@@ -263,6 +263,7 @@ func (fsv *filesService) serve(conn string, t filesTransport, keys *sessionKeys,
 		}
 		return okJSON(map[string]any{"entry": entryOf(rel, fi)}), true, nil
 	case "read":
+		startWork(t)
 		defer fsv.awake.hold()()
 		if req.Dest != nil {
 			log.Printf("[files] %s reads %s/%s into its folder %q (quota %s, %s used)", siteLabel(req.Site.Name, keys.sitePub),
@@ -294,6 +295,7 @@ func (fsv *filesService) serve(conn string, t filesTransport, keys *sessionKeys,
 		fsv.usage.adjust(share, -size)
 		return okJSON(map[string]any{"deleted": rel}), true, nil
 	default: // write
+		startWork(t)
 		defer fsv.awake.hold()()
 		return nil, true, fsv.write(t, keys, root, share, site, rel, req, from)
 	}
@@ -644,7 +646,7 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 		if byPerson {
 			agreed = here
 		}
-		part, err := fsv.parts.claim(root, key, rev, req, agreed)
+		part, err := fsv.parts.claim(root, key, rev, req, agreed, leaveOf(t))
 		if err != nil {
 			return ioRefusal(err)
 		}
@@ -678,6 +680,9 @@ func (fsv *filesService) write(t filesTransport, keys *sessionKeys, root *os.Roo
 	}
 	for n := uint64(0); ; n++ {
 		data, last, err := t.nextUp(n)
+		if errors.Is(err, errSuperseded) {
+			return err
+		}
 		if err != nil {
 			return broke(err)
 		}
@@ -805,9 +810,12 @@ func (fsv *filesService) decideConflict(t filesTransport, keys *sessionKeys, roo
 	}
 	_ = t.reply(keys.sealResponse(okJSON(map[string]any{"status": "asking",
 		"message": "the person at this computer is asked whether to replace the file"})), false)
-	switch fsv.asker.askConflict(conflictQuestion{SiteKey: site, SiteName: req.Site.Name, Fingerprint: fingerprint(keys.sitePub),
+	parkWork(t)
+	answer := fsv.asker.askConflict(conflictQuestion{SiteKey: site, SiteName: req.Site.Name, Fingerprint: fingerprint(keys.sitePub),
 		Share: share.Name, Path: rel, ExistingMtime: fi.ModTime().Unix(), ExistingSize: fi.Size(),
-		IncomingMtime: req.Mtime, IncomingSize: req.Size, From: from}, askTimeout) {
+		IncomingMtime: req.Mtime, IncomingSize: req.Size, From: from}, askTimeout)
+	startWork(t)
+	switch answer {
 	case answerReplace, answerReplaceAll:
 		return decideReplace, true, nil
 	default:

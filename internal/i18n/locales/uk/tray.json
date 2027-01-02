@@ -26,6 +26,7 @@
   "status.paused": "Призупинено",
   "status.gettingReady": "Підготовка",
   "status.readyWaiting": "Готово - очікування завдань",
+  "status.downloadingImage": "Завантажується генератор зображень (великий файл) - інші завдання тим часом виконуються",
   "status.working": "Виконується завдання",
   "status.noConnectionCanRun": "Жодне підключення не може працювати - див. «Підключення й теки»",
   "status.computingOff": "Обчислення вимкнено",

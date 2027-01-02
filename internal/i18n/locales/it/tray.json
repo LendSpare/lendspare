@@ -25,6 +25,7 @@
   "status.paused": "In pausa",
   "status.gettingReady": "Preparazione",
   "status.readyWaiting": "Pronto - in attesa di lavori",
+  "status.downloadingImage": "Download del generatore di immagini (file di grandi dimensioni) - gli altri lavori continuano",
   "status.working": "Lavoro in corso",
   "status.noConnectionCanRun": "Nessun collegamento può funzionare - vedi Collegamenti e cartelle",
   "status.computingOff": "Il calcolo è disattivato",

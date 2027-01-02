@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -19,6 +20,13 @@ import (
 func runSubcommand(name string, args []string) int {
 	if name == "help" {
 		printHelp(os.Stdout)
+		return 0
+	}
+	if name == "autostart" {
+		if err := cliAutostart(args, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "lendspare:", err)
+			return 1
+		}
 		return 0
 	}
 	if _, ok := localCommands[name]; ok {
@@ -55,16 +63,41 @@ func runSubcommand(name string, args []string) int {
 		cliConnections(a, os.Stdout)
 	case "disconnect":
 		if fs.NArg() != 1 {
-			fmt.Fprintln(os.Stderr, "usage: lendspare disconnect <id>")
+			fmt.Fprintln(os.Stderr, "usage: lendspare disconnect <connection>   (its id or host: `lendspare connections`)")
 			return 2
 		}
-		out = cliDisconnect(a, fs.Arg(0), os.Stdout)
+		api, _ := localOrSelf(a)
+		out = cliDisconnect(api, fs.Arg(0), os.Stdout)
 	}
 	if out != nil {
 		fmt.Fprintln(os.Stderr, "lendspare:", out)
 		return 1
 	}
 	return 0
+}
+
+// cliAutostart is the settings page's "Start when I log in"; it needs no running LendSpare.
+func cliAutostart(args []string, w io.Writer) error {
+	switch {
+	case len(args) == 0:
+		fmt.Fprintf(w, "Start when you log in: %s\n", onOff(autostartEnabled()))
+		if autostartEnabled() {
+			fmt.Fprint(w, autostartNote())
+		}
+		return nil
+	case len(args) != 1 || (args[0] != "on" && args[0] != "off"):
+		return errors.New("usage: lendspare autostart [on|off]")
+	}
+	if err := setAutostart(args[0] == "on"); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "Start when you log in: %s\n", args[0])
+	if args[0] == "on" {
+		fmt.Fprint(w, autostartNote())
+	} else {
+		fmt.Fprintln(w, "A LendSpare that runs now goes on.")
+	}
+	return nil
 }
 
 func cliConnections(a *app, w io.Writer) {
@@ -82,22 +115,6 @@ func cliConnections(a *app, w io.Writer) {
 		fmt.Fprintf(w, "%s  %s  %s  account=%s  scopes=%s  %s  compute=%v\n", c.ID, hostOf(c.Origin), serviceName(c.Service),
 			firstNonEmpty(c.Account, "-"), strings.Join(c.Scopes, ","), state, c.Compute)
 	}
-}
-
-func cliDisconnect(a *app, id string, w io.Writer) error {
-	c, ok := a.mgr.get(id)
-	if !ok {
-		return fmt.Errorf("no connection with id %s (see `lendspare connections`)", id)
-	}
-	notice, err := a.mgr.disconnect(id)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(w, "Disconnected from %s.\n", hostOf(c.Origin))
-	if notice != "" {
-		fmt.Fprintln(w, notice)
-	}
-	return nil
 }
 
 // cliConnect: choose a provider, then either confirm a typed code or start from here.
@@ -122,6 +139,7 @@ func cliConnect(a *app, provider, code string, yes bool, in io.Reader, w io.Writ
 			code = strings.TrimSpace(line)
 		}
 	}
+	provider = strings.TrimSuffix(strings.TrimPrefix(provider, "https://"), "/") // pasted from a browser
 	var v map[string]any
 	var err error
 	if code != "" {
@@ -153,33 +171,38 @@ func cliConnect(a *app, provider, code string, yes bool, in io.Reader, w io.Writ
 	if err != nil {
 		return err
 	}
+	conn, _ := res["connection"].(string)
 	if res["waiting"] == true {
-		return waitForDevice(a, id, w)
+		if conn, err = waitForDevice(a, id, w); err != nil {
+			return err
+		}
 	}
-	fmt.Fprintf(w, "Connected to %s. Computing is off until you switch it on in LendSpare; no folder is shared until you grant it.\n", provider)
-	return nil
+	if yes {
+		r = nil
+	}
+	api, running := localOrSelf(a)
+	return afterConnect(api, running, conn, r, w)
 }
 
-func waitForDevice(a *app, id string, w io.Writer) error {
+func waitForDevice(a *app, id string, w io.Writer) (connection string, err error) {
 	shown := false
 	for {
 		e, ok := a.pair.take(id)
 		if !ok {
-			return fmt.Errorf("the request was cancelled")
+			return "", fmt.Errorf("the request was cancelled")
 		}
 		a.pair.mu.Lock()
 		v := a.pair.viewOf(e)
 		a.pair.mu.Unlock()
 		if msg := fmt.Sprint(v["error"]); msg != "" {
-			return fmt.Errorf("%s", msg)
+			return "", fmt.Errorf("%s", msg)
 		}
 		if !shown && v["userCode"] != "" {
-			fmt.Fprintf(w, "\nTo finish, open:\n    %v\nand press Allow if the code is  %v\n", v["verifyUrl"], v["userCode"])
+			fmt.Fprintf(w, "\nTo finish, open this address in a browser, on any computer or phone, and sign in:\n    %v\nPress Allow there if the code is  %v\n", v["verifyUrl"], v["userCode"])
 			shown = true
 		}
 		if v["done"] == true {
-			fmt.Fprintf(w, "Connected to %v. Computing is off until you switch it on in LendSpare; no folder is shared until you grant it.\n", v["host"])
-			return nil
+			return fmt.Sprint(v["connection"]), nil
 		}
 		time.Sleep(time.Second)
 	}
@@ -205,7 +228,8 @@ func runLocalCommand(name string, args []string) int {
 var remoteCommands = [][2]string{
 	{"connect", "connect to a provider"},
 	{"connections", "list the connections"},
-	{"disconnect", "`disconnect <id>`: remove one"},
+	{"disconnect", "`disconnect <connection>`: remove one (its id or host)"},
+	{"autostart", "is LendSpare started when you log in? `autostart on|off` changes it"},
 }
 
 func printHelp(w io.Writer) {
@@ -222,5 +246,5 @@ func printHelp(w io.Writer) {
 	for _, n := range names {
 		fmt.Fprintf(w, "  lendspare %-15s %s\n", n, localCommands[n])
 	}
-	fmt.Fprintln(w, "\nAll but connect, connections, disconnect and setup ask the LendSpare that is running.")
+	fmt.Fprintln(w, "\nAll but connect, connections, disconnect, autostart and setup ask the LendSpare that is running.")
 }

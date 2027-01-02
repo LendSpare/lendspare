@@ -25,6 +25,7 @@
   "status.paused": "Pausiert",
   "status.gettingReady": "Wird vorbereitet",
   "status.readyWaiting": "Bereit - wartet auf Aufträge",
+  "status.downloadingImage": "Bildgenerator wird heruntergeladen (große Datei) - andere Aufträge laufen weiter",
   "status.working": "Arbeitet an einem Auftrag",
   "status.noConnectionCanRun": "Keine Verbindung kann laufen - siehe Verbindungen und Ordner",
   "status.computingOff": "Rechnen ist aus",

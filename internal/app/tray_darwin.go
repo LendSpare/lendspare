@@ -5,6 +5,7 @@ package app
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework Cocoa
+#include <pthread.h>
 #include "tray_darwin.h"
 */
 import "C"
@@ -47,6 +48,13 @@ type trayApp struct {
 	d        atomic.Pointer[daemon]
 }
 
+// AppKit ends a program that uses it off the process's main thread. The main goroutine is on that
+// thread only while the packages are initialised: once main has waited for something (the keychain,
+// a file), it may go on on another one, and locking it then would lock the wrong thread.
+func init() { runtime.LockOSThread() }
+
+func onMainThread() bool { return C.pthread_main_np() == 1 }
+
 // activeTray is process-global because the Cocoa callbacks come back through plain C
 // function pointers, which cannot carry a Go closure - one tray per process, same as Windows.
 var activeTray *trayApp
@@ -61,7 +69,6 @@ func wantTray(cfg *config) bool {
 }
 
 func runTray(cfg config) {
-	runtime.LockOSThread() // AppKit's run loop must run on the process's real main thread
 	if !acquireSingleInstance() {
 		return
 	}

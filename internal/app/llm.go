@@ -2,9 +2,11 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -115,6 +117,13 @@ func modelKey(s *llmServer) string {
 	return strings.Join(parts, ",")
 }
 
+// A chat's buyer waits about a minute: the server hears from a running answer more often than
+// from a long job, so one it gave up on is not written to the end.
+var (
+	llmPollEvery      = time.Second
+	llmHeartbeatEvery = 15 * time.Second
+)
+
 // runLLMJob proxies a chat job to the local server and submits the OpenAI-shaped answer.
 func (d *daemon) runLLMJob(j *job) error {
 	if d.llm == nil {
@@ -127,9 +136,48 @@ func (d *daemon) runLLMJob(j *job) error {
 	if model == "" {
 		return fmt.Errorf("this machine does not hold the weights for %s", j.Workflow)
 	}
-	answer, err := chatCompletion(&http.Client{Timeout: time.Duration(d.cfg.jobTimeoutSec) * time.Second}, d.llm.url, model, j.Payload)
-	if err != nil {
-		return err
+	defer func() {
+		if d.llmUsed == nil {
+			d.llmUsed = map[string]time.Time{}
+		}
+		d.llmUsed[model] = time.Now()
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(d.cfg.jobTimeoutSec)*time.Second)
+	defer cancel()
+	type result struct {
+		answer map[string]any
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		answer, err := chatCompletion(ctx, &http.Client{}, d.llm.url, model, j.Payload)
+		done <- result{answer, err}
+	}()
+	// Ending the request (the deferred cancel) makes the model server stop writing.
+	lastBeat := time.Now()
+	tick := time.NewTicker(llmPollEvery)
+	defer tick.Stop()
+	var answer map[string]any
+	for answer == nil {
+		select {
+		case r := <-done:
+			if r.err != nil {
+				return r.err
+			}
+			answer = r.answer
+		case <-tick.C:
+			// The model server is the owner's own program: a pause counts, the card's memory does not.
+			if y := d.yieldFor(j, false); y != nil {
+				return y
+			}
+			if time.Since(lastBeat) > llmHeartbeatEvery {
+				lastBeat = time.Now()
+				if !d.api.heartbeat(j.GUID) {
+					log.Printf("[lendspare] job %s stopped by the server", short(j.GUID))
+					return nil
+				}
+			}
+		}
 	}
 	return d.api.submit(map[string]any{"job": j.GUID, "json": answer})
 }
@@ -137,7 +185,7 @@ func (d *daemon) runLLMJob(j *job) error {
 // chatCompletion sends the buyer's request (only the forwarded fields, as the server
 // built it) to the local /v1/chat/completions under the local model name, and returns
 // the answer with `usage` normalised to OpenAI's prompt/completion token counts.
-func chatCompletion(client *http.Client, base, model string, payload json.RawMessage) (map[string]any, error) {
+func chatCompletion(ctx context.Context, client *http.Client, base, model string, payload json.RawMessage) (map[string]any, error) {
 	req := map[string]any{}
 	if len(payload) > 0 {
 		if json.Unmarshal(payload, &req) != nil {
@@ -153,7 +201,12 @@ func chatCompletion(client *http.Client, base, model string, payload json.RawMes
 		delete(req, "max_completion_tokens")
 	}
 	body, _ := json.Marshal(req)
-	resp, err := client.Post(base+"/v1/chat/completions", "application/json", bytes.NewReader(body))
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	hr.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(hr)
 	if err != nil {
 		return nil, err
 	}
@@ -193,4 +246,48 @@ func normaliseUsage(answer map[string]any) map[string]int {
 		out = num(answer["eval_count"])
 	}
 	return map[string]int{"prompt_tokens": in, "completion_tokens": out, "total_tokens": in + out}
+}
+
+// ownModelFor is how long after our chat job a model it loaded still counts as ours. Ollama
+// unloads after 5 minutes unless its owner set a longer OLLAMA_KEEP_ALIVE.
+const ownModelFor = 30 * time.Minute
+
+// withoutOwnModels takes the models our chat jobs loaded out of foreignMB. Ollama keeps a model
+// on the card for minutes after an answer; counted as the owner's, every chat job would be
+// followed by minutes of stepping aside. Another model, or work on this one (the card's load),
+// still counts.
+func (d *daemon) withoutOwnModels(foreignMB int) int {
+	if foreignMB < d.cfg.foreignBusyMB || d.llm == nil || d.llm.kind != "ollama" || len(d.llmUsed) == 0 {
+		return foreignMB
+	}
+	for name, mb := range ollamaLoaded(d.http, d.llm.url) {
+		if at, ok := d.llmUsed[name]; ok && time.Since(at) < ownModelFor {
+			foreignMB -= mb
+		}
+	}
+	return max(0, foreignMB)
+}
+
+// ollamaLoaded reads GET /api/ps: the models on the card now, and the memory each takes there.
+func ollamaLoaded(client *http.Client, base string) map[string]int {
+	short := &http.Client{Timeout: 3 * time.Second, Transport: client.Transport}
+	resp, err := short.Get(base + "/api/ps")
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var ps struct {
+		Models []struct {
+			Name     string `json:"name"`
+			SizeVRAM int64  `json:"size_vram"`
+		} `json:"models"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&ps) != nil {
+		return nil
+	}
+	out := map[string]int{}
+	for _, m := range ps.Models {
+		out[m.Name] = int(m.SizeVRAM >> 20)
+	}
+	return out
 }

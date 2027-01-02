@@ -63,13 +63,17 @@ func startSettings(a *app, state func() map[string]any) (string, error) {
 	var err error
 	settingsOnce.Do(func() {
 		var ln net.Listener
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		port, token := lastAddress()
+		ln, err = listenSettings(port)
 		if err != nil {
 			return
 		}
-		b := make([]byte, 24)
-		_, _ = rand.Read(b)
-		s := &settingsServer{token: hex.EncodeToString(b), port: ln.Addr().(*net.TCPAddr).Port, app: a, files: a.files, state: state}
+		if token == "" {
+			b := make([]byte, 24)
+			_, _ = rand.Read(b)
+			token = hex.EncodeToString(b)
+		}
+		s := &settingsServer{token: token, port: ln.Addr().(*net.TCPAddr).Port, app: a, files: a.files, state: state}
 		srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
 		go func() { _ = srv.Serve(ln) }()
 		settingsSrv = s
@@ -409,19 +413,46 @@ func browseRoots() []map[string]string {
 	return out
 }
 
-// restartSelf starts this program again with the same arguments and leaves - what macOS
-// sometimes needs before a newly granted folder permission applies.
+// restartSelf starts this program again with the same arguments - what macOS sometimes needs
+// before a newly granted folder permission applies, and a new container engine always. The new
+// one takes the settings page's address over (lastAddress), so an open page goes on.
 func restartSelf() {
 	time.Sleep(300 * time.Millisecond)
 	self, err := os.Executable()
 	if err != nil {
 		return
 	}
-	args := os.Args[1:]
-	cmd := proc.Command(self, args...)
-	if cmd.Start() == nil {
-		os.Exit(0)
+	self = strings.TrimSuffix(self, " (deleted)") // Linux, when the file was replaced by a new version
+	if err := replaceSelf(self, append(os.Environ(), restartedEnv+"=1")); err != nil {
+		log.Printf("[lendspare] restart: %v", err)
 	}
+}
+
+const restartedEnv = "LENDSPARE_RESTARTED"
+
+// lastAddress is the settings page's address before a restart; zero values on a normal start.
+func lastAddress() (port int, token string) {
+	if os.Getenv(restartedEnv) == "" {
+		return 0, ""
+	}
+	_ = os.Unsetenv(restartedEnv)
+	b, _ := os.ReadFile(settingsURLPath())
+	var t string
+	if n, _ := fmt.Sscanf(strings.TrimSpace(string(b)), "http://127.0.0.1:%d/#t=%s", &port, &t); n != 2 || len(t) != 48 {
+		return 0, ""
+	}
+	return port, t
+}
+
+// listenSettings takes the given port once the process before has let go of it, else a free one.
+func listenSettings(port int) (net.Listener, error) {
+	for try := 0; port > 0 && try < 20; try++ {
+		if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
+			return ln, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return net.Listen("tcp", "127.0.0.1:0")
 }
 
 // textError is an error whose text is looked up when it is shown, so a language change

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -209,7 +210,7 @@ func (ds *directServer) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.WriteHeader(http.StatusOK)
-	t := &directTransport{w: w, body: body}
+	t := &directTransport{w: w, body: body, rc: http.NewResponseController(w)}
 	if err := ds.d.files.handle(connID, t, claims.M, envelope, fromInfo{Site: "a site on the local network"}); err != nil {
 		_ = writeFrame(w, 'X', 0, []byte(err.Error()))
 	}
@@ -219,6 +220,14 @@ func (ds *directServer) handle(w http.ResponseWriter, r *http.Request) {
 type directTransport struct {
 	w    http.ResponseWriter
 	body io.Reader
+	rc   *http.ResponseController
+	left atomic.Bool
+}
+
+// leave ends the wait for a site that came back with another session (files_hold.go).
+func (t *directTransport) leave() {
+	t.left.Store(true)
+	_ = t.rc.SetReadDeadline(time.Now())
 }
 
 func (t *directTransport) flush() {
@@ -239,6 +248,9 @@ func (t *directTransport) reply(sealed []byte, done bool) error {
 
 func (t *directTransport) nextUp(n uint64) ([]byte, bool, error) {
 	typ, flags, payload, err := readFrame(t.body, filesChunkMax+4096)
+	if err != nil && t.left.Load() {
+		return nil, false, errSuperseded
+	}
 	if err != nil {
 		return nil, false, err
 	}
