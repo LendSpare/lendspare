@@ -141,7 +141,7 @@ func newRealComfy(t *testing.T) *realComfy {
 		cfg: config{docker: "docker", containerName: name, comfyPort: port, jobTimeoutSec: 300,
 			comfyNetwork: "isolated", workDir: t.TempDir()},
 		http: &http.Client{Timeout: 60 * time.Second}, comfyURL: strings.TrimRight(base, "/"), comfyOwned: true,
-		api: &apiClient{server: c.api.URL, token: "t", http: c.api.Client()},
+		api: &apiClient{server: c.api.URL, token: "t", http: c.api.Client()}, owner: "comfyreal",
 	}
 	t.Cleanup(func() {
 		c.d.stopComfyContainer()
@@ -409,7 +409,7 @@ func TestComfyRealJobsLeaveNothingBehind(t *testing.T) {
 	t.Run("app quits mid-render, then starts again", func(t *testing.T) {
 		c.t = t
 		// A container job's leftovers too: its directory, container and network.
-		dir, err := os.MkdirTemp(c.d.cfg.workDir, jobDirPrefix)
+		dir, err := os.MkdirTemp(c.d.cfg.workDir, jobDirPattern(c.d.owner))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -490,7 +490,7 @@ func TestComfyRealJobsLeaveNothingBehind(t *testing.T) {
 		t.Logf("hardening: %s", hardening)
 
 		c.d.stopComfyContainer()
-		if out, err := realDocker("create", "--name", c.d.cfg.containerName, c.image); err != nil { // a leftover without --rm
+		if out, err := realDocker("create", "--label", ownerLabel+"="+c.d.owner, "--name", c.d.cfg.containerName, c.image); err != nil { // a leftover without --rm
 			t.Fatalf("%v %s", err, out)
 		}
 		c.d.removeJobLeftovers()

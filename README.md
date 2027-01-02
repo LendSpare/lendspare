@@ -133,6 +133,10 @@ On a computer with several NVIDIA cards, each has its own switch (settings page,
 off is never handed to a job and is not watched: playing on it does not pause LendSpare. With every card on, jobs get
 all of them, as before.
 
+Containers, networks and job directories carry the mark of the installation that made them, and LendSpare cleans up
+only its own (and unmarked ones of older versions, after a day). So two accounts of one computer can run it on the same
+Docker; each takes the card only while the other is not using it.
+
 **Computing hours** (settings page, or `lendspare limits --only-between 22:00-07:00`): jobs are taken only between the
 two times, in this computer's local time; the hours may cross midnight. Outside them no job is taken and the status
 says why. A running job finishes, and shared folders are not affected.

@@ -125,8 +125,8 @@ func Main() {
 	var showVersion bool
 	flag.StringVar(&cfg.image, "image", os.Getenv("LENDSPARE_IMAGE"), "ComfyUI image to run (default: the one a connected provider names)")
 	flag.StringVar(&cfg.comfyURL, "comfy-url", "", "drive your own ComfyUI at this URL instead of the curated container")
-	flag.StringVar(&cfg.containerName, "container", "lendspare-comfy", "container name for the curated ComfyUI")
-	flag.IntVar(&cfg.comfyPort, "comfy-port", 8188, "host port mapped to the curated ComfyUI")
+	flag.StringVar(&cfg.containerName, "container", "", "container name for the curated ComfyUI (default: one of this installation's own)")
+	flag.IntVar(&cfg.comfyPort, "comfy-port", 0, "host port mapped to the curated ComfyUI (default: 8188, or a free one when that is taken)")
 	flag.IntVar(&cfg.pollSec, "poll", 3, "seconds between GPU/claim polls")
 	flag.IntVar(&cfg.idleGraceSec, "idle-grace", 60, "seconds the GPU must stay idle before borrowing it")
 	flag.IntVar(&cfg.minFreeMB, "min-free-mb", 6000, "minimum free VRAM (MB) required to borrow the GPU")
@@ -224,8 +224,12 @@ type daemon struct {
 	api        *apiClient // the client of the connection whose work the compute loop runs now (see step)
 	llm        *llmServer
 	comfyURL   string
-	comfyOwned bool // we start/stop the curated container
-	lastLLM    time.Time
+	comfyOwned bool                       // we start/stop the curated container
+	owner      string                     // marks our containers, networks and job directories (leftovers.go)
+	starting   atomic.Pointer[os.Process] // a ComfyUI start that may still be downloading
+
+	comfyPortFree bool // --comfy-port names no port: another may be taken
+	lastLLM       time.Time
 
 	engineSwept bool        // the containers earlier jobs left are gone (leftovers.go)
 	quitting    atomic.Bool // shutdown has begun: no new ComfyUI, no report of the job it cut short
@@ -275,6 +279,13 @@ func newDaemon(cfg config, mgr *manager) *daemon {
 	d := &daemon{cfg: cfg, mgr: mgr, http: &http.Client{Timeout: 60 * time.Second, Transport: newFirewallTransport(roundTripper)},
 		triedConvert: map[int]bool{}, st: newStatus(), filesWake: make(chan struct{}, 1), reports: map[string]time.Time{},
 		lastBusy: time.Now()}
+	d.owner = ownerOf(mgr.device().ID)
+	if d.cfg.containerName == "" {
+		d.cfg.containerName = oldComfy + "-" + d.owner
+	}
+	if d.cfg.comfyPort == 0 {
+		d.cfg.comfyPort, d.comfyPortFree = defaultComfyPort, true
+	}
 	lim := mgr.computeLimits()
 	d.guard = newGPUGuard(lim.MaxTempC, lim.BusyLoadPct, cfg.foreignBusyMB)
 	mgr.onHint = func() {
@@ -289,7 +300,7 @@ func newDaemon(cfg config, mgr *manager) *daemon {
 	case cfg.comfyURL != "":
 		d.comfyURL = strings.TrimRight(cfg.comfyURL, "/")
 	case cfg.image != "":
-		d.comfyURL = fmt.Sprintf("http://127.0.0.1:%d", cfg.comfyPort)
+		d.comfyURL = fmt.Sprintf("http://127.0.0.1:%d", d.cfg.comfyPort)
 		d.comfyOwned = true
 	}
 	return d
@@ -534,6 +545,9 @@ func (d *daemon) hourlyReports() {
 func (d *daemon) shutdown() {
 	d.quitting.Store(true)
 	log.Printf("[lendspare] shutting down, freeing the GPU")
+	if p := d.starting.Load(); p != nil {
+		_ = p.Kill()
+	}
 	d.removeJobLeftovers()
 	os.Exit(0)
 }

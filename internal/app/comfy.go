@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"path"
 	"strconv"
@@ -42,9 +43,34 @@ func (d *daemon) startComfyContainer() {
 	image := d.comfyImage()
 	log.Printf("[lendspare] GPU idle — starting %s", image)
 	d.stopComfyContainer()
+	d.chooseComfyPort()
 	_, uuids := d.gpuChoice()
 	d.comfyGPUs = gpuKey(uuids)
 	d.runComfyContainer(image, engine.GPUArgs(d.cfg.docker, uuids))
+}
+
+const defaultComfyPort = 8188
+
+// chooseComfyPort moves to a free port when another program has ours - another LendSpare's ComfyUI,
+// or the owner's own - unless --comfy-port names it.
+func (d *daemon) chooseComfyPort() {
+	if !d.comfyPortFree {
+		return
+	}
+	for _, port := range []int{d.cfg.comfyPort, 0} {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue
+		}
+		port = ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		if port != d.cfg.comfyPort {
+			log.Printf("[lendspare] port %d is taken, ComfyUI gets %d", d.cfg.comfyPort, port)
+			d.cfg.comfyPort = port
+			d.comfyURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+		}
+		return
+	}
 }
 
 // runComfyContainer starts the curated container with these GPU arguments (none: the CPU).
@@ -57,13 +83,14 @@ func (d *daemon) runComfyContainer(image string, gpuArgs []string) {
 		"run", "-d", "--name", d.cfg.containerName, "--rm",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512",
 	}
+	args = append(args, ownerArgs(d.owner)...)
 	args = append(args, gpuArgs...)
 	args = append(args, "--memory", "16g")
 	isolated := d.cfg.comfyNetwork != "bridge"
 	if isolated {
 		internal, public, _ := d.comfyNetworks()
 		for _, n := range [][]string{{"--internal", internal}, {public}} {
-			if err := proc.Command(d.cfg.docker, append([]string{"network", "create"}, n...)...).Run(); err != nil &&
+			if err := proc.Command(d.cfg.docker, append(append([]string{"network", "create"}, ownerArgs(d.owner)...), n...)...).Run(); err != nil &&
 				proc.Command(d.cfg.docker, "network", "inspect", n[len(n)-1]).Run() != nil {
 				log.Printf("[lendspare] cannot create network %s: %v - not starting ComfyUI", n[len(n)-1], err)
 				return
@@ -73,7 +100,7 @@ func (d *daemon) runComfyContainer(image string, gpuArgs []string) {
 	} else {
 		args = append(args, "-p", fmt.Sprintf("127.0.0.1:%d:8188", d.cfg.comfyPort), image)
 	}
-	if out, err := proc.Command(d.cfg.docker, args...).CombinedOutput(); err != nil {
+	if out, err := d.runUnlessQuit(args); err != nil {
 		// docker's own words ("Conflict. The container name ... is already in use", "could not
 		// select device driver"); the exit status alone says nothing.
 		log.Printf("[lendspare] docker run failed: %v: %s", err, lastLine(out))
@@ -93,8 +120,8 @@ func (d *daemon) startComfyForwarder() error {
 	internal, public, fwd := d.comfyNetworks()
 	create := []string{"create", "--name", fwd, "--rm", "--network", public,
 		"-p", fmt.Sprintf("127.0.0.1:%d:8188", d.cfg.comfyPort),
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--memory", "64m", "--pids-limit", "64",
-		comfyForwarderImage, "TCP-LISTEN:8188,fork,reuseaddr", "TCP:" + d.cfg.containerName + ":8188"}
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--memory", "64m", "--pids-limit", "64"}
+	create = append(append(create, ownerArgs(d.owner)...), comfyForwarderImage, "TCP-LISTEN:8188,fork,reuseaddr", "TCP:"+d.cfg.containerName+":8188")
 	if out, err := proc.Command(d.cfg.docker, create...).CombinedOutput(); err != nil {
 		return fmt.Errorf("%w %s", err, truncate(string(out), 200))
 	}
@@ -105,6 +132,24 @@ func (d *daemon) startComfyForwarder() error {
 		return fmt.Errorf("%w %s", err, truncate(string(out), 200))
 	}
 	return nil
+}
+
+// runUnlessQuit is a `docker run` that may download for many minutes. Quitting ends it: left to
+// itself it would start ComfyUI, and take the card, when LendSpare is long gone.
+func (d *daemon) runUnlessQuit(args []string) ([]byte, error) {
+	cmd := proc.Command(d.cfg.docker, args...)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	d.starting.Store(cmd.Process)
+	defer d.starting.Store(nil)
+	if d.quitting.Load() {
+		_ = cmd.Process.Kill()
+	}
+	err := cmd.Wait()
+	return out.Bytes(), err
 }
 
 func (d *daemon) stopComfyContainer() {
