@@ -2,14 +2,19 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestLeftoverJobDirectoriesAreRemovedAndNothingElse(t *testing.T) {
@@ -19,11 +24,19 @@ func TestLeftoverJobDirectoriesAreRemovedAndNothingElse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mk("lendspare-job-111/task/inputs")
+	mk("lendspare-job-me-111/task/inputs")
 	mk("lendspare-job-222/out")
-	mk("other/lendspare-job-333") // not directly under the work dir
+	mk("lendspare-job-333/out")       // no owner in the name, and a job may still run in it
+	mk("lendspare-job-other-444/out") // another LendSpare with the same work dir
+	day := time.Now().Add(-unownedAge - time.Minute)
+	for _, p := range []string{"lendspare-job-222", "lendspare-job-other-444"} {
+		if err := os.Chtimes(filepath.Join(work, p), day, day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("other/lendspare-job-me-333") // not directly under the work dir
 	mk("my-lendspare-job-444")
-	if err := os.WriteFile(filepath.Join(work, "lendspare-job-111/task/inputs/cv.pdf"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "lendspare-job-me-111/task/inputs/cv.pdf"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(work, "lendspare-job-file"), []byte("x"), 0o644); err != nil {
@@ -39,7 +52,7 @@ func TestLeftoverJobDirectoriesAreRemovedAndNothingElse(t *testing.T) {
 		t.Log("this system makes no symlinks: the link case is not exercised")
 	}
 
-	if n := removeJobDirs(work); n != 2 {
+	if n := removeJobDirs(work, "me"); n != 2 {
 		t.Fatalf("removed %d, want 2", n)
 	}
 	var left []string
@@ -47,9 +60,9 @@ func TestLeftoverJobDirectoriesAreRemovedAndNothingElse(t *testing.T) {
 	for _, e := range entries {
 		left = append(left, e.Name())
 	}
-	want := []string{"lendspare-job-file", "my-lendspare-job-444", "other"}
+	want := []string{"lendspare-job-333", "lendspare-job-file", "lendspare-job-other-444", "my-lendspare-job-444", "other"}
 	if linked {
-		want = []string{"lendspare-job-file", "lendspare-job-link", "my-lendspare-job-444", "other"}
+		want = []string{"lendspare-job-333", "lendspare-job-file", "lendspare-job-link", "lendspare-job-other-444", "my-lendspare-job-444", "other"}
 	}
 	if !reflect.DeepEqual(left, want) {
 		t.Fatalf("left %v, want %v", left, want)
@@ -57,13 +70,14 @@ func TestLeftoverJobDirectoriesAreRemovedAndNothingElse(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outside, "keep.txt")); err != nil {
 		t.Fatal("the link's target was removed")
 	}
-	if removeJobDirs(filepath.Join(work, "missing")) != 0 {
+	if removeJobDirs(filepath.Join(work, "missing"), "me") != 0 {
 		t.Fatal("a missing work dir has nothing to remove")
 	}
 }
 
-// fakeDocker answers `ps` and `network ls` with these names and records every other command.
-func fakeDocker(t *testing.T, containers, networks string, fail bool) *[]string {
+// fakeDocker lists these containers and networks, each with what `inspect` says of its owner and
+// age, and records every other command.
+func fakeDocker(t *testing.T, containers, networks map[string]string, fail bool) *[]string {
 	ran := &[]string{}
 	orig := dockerCmd
 	dockerCmd = func(_ string, args ...string) ([]byte, error) {
@@ -72,9 +86,13 @@ func fakeDocker(t *testing.T, containers, networks string, fail bool) *[]string 
 		}
 		switch strings.Join(args[:2], " ") {
 		case "ps -a":
-			return []byte(containers), nil
+			return []byte(strings.Join(slices.Sorted(maps.Keys(containers)), "\n")), nil
 		case "network ls":
-			return []byte(networks), nil
+			return []byte(strings.Join(slices.Sorted(maps.Keys(networks)), "\n")), nil
+		case "inspect -f":
+			return []byte(containers[args[3]] + "\n"), nil
+		case "network inspect":
+			return []byte(networks[args[4]] + "\n"), nil
 		}
 		*ran = append(*ran, strings.Join(args, " "))
 		return nil, nil
@@ -83,42 +101,87 @@ func fakeDocker(t *testing.T, containers, networks string, fail bool) *[]string 
 	return ran
 }
 
-func TestLeftoverContainersAndNetworksAreRemovedOnlyByTheAppsNames(t *testing.T) {
-	ran := fakeDocker(t,
-		"lendspare-web-1\nlendspare-comfy\nlendspare-comfy-fwd\nlendspare-job-ab12cd34\nlendspare-egress-ab12cd34\nmy-lendspare-job-x\npostgres\n",
-		"bridge\nlendspare-net-ab12cd34\nlendspare-comfy-net\nlendspare_default\n", false)
-	d := &daemon{cfg: config{containerName: "lendspare-comfy"}}
+func TestOnlyOwnAndOldLeftoversAreRemoved(t *testing.T) {
+	now := `|"` + time.Now().Format(time.RFC3339Nano) + `"`
+	old := `|"` + time.Now().Add(-unownedAge-time.Minute).Format(time.RFC3339Nano) + `"`
+	ran := fakeDocker(t, map[string]string{
+		"lendspare-comfy-me": "me" + now, "lendspare-comfy-me-fwd": "me" + now,
+		"lendspare-job-mine": "me" + now, "lendspare-egress-mine": "me" + now,
+		// Another LendSpare on this engine, however long it has been running.
+		"lendspare-comfy-other": "other" + now, "lendspare-job-theirs": "other" + old, "lendspare-egress-theirs": "other" + now,
+		// Versions that marked nothing: one may be running a job now.
+		"lendspare-comfy": now, "lendspare-job-new": now, "lendspare-job-old": old, "lendspare-egress-old": "<no value>" + old,
+		"lendspare-web-1": old, "my-lendspare-job-x": old, "postgres": old,
+	}, map[string]string{
+		"bridge": old, "lendspare-net-mine": "me" + now, "lendspare-net-theirs": "other" + old, "lendspare-net-new": now,
+		"lendspare-net-old": old, "lendspare-comfy-net": old,
+	}, false)
+	d := &daemon{owner: "me", cfg: config{containerName: "lendspare-comfy-me"}}
 	d.removeEngineLeftovers()
 	want := []string{
-		"rm -f -v lendspare-job-ab12cd34", "rm -f -v lendspare-egress-ab12cd34",
-		"rm -f -v lendspare-comfy-fwd", "rm -f -v lendspare-comfy",
-		"network rm lendspare-net-ab12cd34",
+		"rm -f -v lendspare-comfy-me", "rm -f -v lendspare-comfy-me-fwd", "rm -f -v lendspare-egress-mine", "rm -f -v lendspare-egress-old",
+		"rm -f -v lendspare-job-mine", "rm -f -v lendspare-job-old", "network rm lendspare-net-mine", "network rm lendspare-net-old",
 	}
 	if !reflect.DeepEqual(*ran, want) {
 		t.Fatalf("ran %q\nwant %q", *ran, want)
 	}
 
-	// Nothing left: nothing removed.
-	ran = fakeDocker(t, "lendspare-web-1\n", "bridge\n", false)
+	// The ComfyUI of an old version that crashed long ago holds the card for nobody.
+	ran = fakeDocker(t, map[string]string{"lendspare-comfy": old, "lendspare-comfy-fwd": old}, nil, false)
 	d.removeEngineLeftovers()
-	if len(*ran) != 0 {
+	if len(*ran) != 2 {
 		t.Fatalf("ran %q", *ran)
 	}
 }
 
-func TestLeftoverCleanupWithoutAContainerEngine(t *testing.T) {
-	ran := fakeDocker(t, "", "", true)
-	work := t.TempDir()
-	if err := os.Mkdir(filepath.Join(work, "lendspare-job-1"), 0o755); err != nil {
+func TestEveryInstallationHasItsOwnComfyUI(t *testing.T) {
+	a := newDaemon(config{docker: "no-such-docker-binary"}, newTestManager(t))
+	b := newDaemon(config{docker: "no-such-docker-binary"}, newTestManager(t))
+	if a.owner == "" || a.owner == b.owner || a.cfg.containerName == b.cfg.containerName || !strings.HasSuffix(a.cfg.containerName, a.owner) {
+		t.Fatalf("%q %q", a.cfg.containerName, b.cfg.containerName)
+	}
+	if c := newDaemon(config{docker: "no-such-docker-binary", containerName: "mine"}, newTestManager(t)); c.cfg.containerName != "mine" {
+		t.Fatalf("--container is not used: %q", c.cfg.containerName)
+	}
+}
+
+func TestComfyUIMovesFromATakenPort(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
 	}
-	d := &daemon{cfg: config{containerName: "lendspare-comfy", docker: "no-such-docker-binary", workDir: work}}
+	defer busy.Close()
+	port := busy.Addr().(*net.TCPAddr).Port
+	d := &daemon{cfg: config{comfyPort: port}, comfyURL: "named"}
+	d.chooseComfyPort()
+	if d.cfg.comfyPort != port || d.comfyURL != "named" {
+		t.Fatal("--comfy-port was not kept")
+	}
+	d.comfyPortFree = true
+	d.chooseComfyPort()
+	if d.cfg.comfyPort == port || d.comfyURL != fmt.Sprintf("http://127.0.0.1:%d", d.cfg.comfyPort) {
+		t.Fatalf("port %d, %s", d.cfg.comfyPort, d.comfyURL)
+	}
+	moved := d.cfg.comfyPort
+	d.chooseComfyPort()
+	if d.cfg.comfyPort != moved {
+		t.Fatal("moved again from a free port")
+	}
+}
+
+func TestLeftoverCleanupWithoutAContainerEngine(t *testing.T) {
+	ran := fakeDocker(t, nil, nil, true)
+	work := t.TempDir()
+	if err := os.Mkdir(filepath.Join(work, "lendspare-job-me-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{cfg: config{containerName: "lendspare-comfy-me", docker: "no-such-docker-binary", workDir: work}, owner: "me"}
 	d.removeEngineLeftovers()
 	d.removeJobLeftovers()
 	if len(*ran) != 0 {
 		t.Fatalf("ran %q", *ran)
 	}
-	if _, err := os.Stat(filepath.Join(work, "lendspare-job-1")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(work, "lendspare-job-me-1")); !os.IsNotExist(err) {
 		t.Fatal("the job directory must go even without an engine")
 	}
 }
