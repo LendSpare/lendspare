@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -154,7 +155,7 @@ func TestNoBrowserIsTriedWithoutADesktop(t *testing.T) {
 	}
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
-	if err := openBrowser("https://example.com"); err != errNoDesktop {
+	if err := openBrowser("https://example.com"); !errors.Is(err, errNoDesktop) {
 		t.Fatal(err)
 	}
 }
