@@ -51,8 +51,10 @@ func TestTheComfyImageDownloadsBesideTheLoop(t *testing.T) {
 	pulls := fakePull(t, "slow", func() bool { return false })
 	var l imageLoader
 	started := time.Now()
-	if l.ready("docker", "comfy:1") || l.ready("docker", "comfy:1") || l.ready("docker", "comfy:2") {
-		t.Fatal("ready without the image")
+	for _, ref := range []string{"comfy:1", "comfy:1", "comfy:2"} {
+		if l.ready("docker", ref) {
+			t.Fatal("ready without the image")
+		}
 	}
 	if time.Since(started) > 2*time.Second || !l.downloading() {
 		t.Fatal("the loop waited for the download")
