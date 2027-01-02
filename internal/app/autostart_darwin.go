@@ -3,12 +3,12 @@
 package app
 
 import (
+	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/LendSpare/lendspare/internal/i18n"
 )
@@ -42,35 +42,10 @@ func installedPath() string {
 	return filepath.Join(base, "lendspare")
 }
 
-// installSelf copies this program to its permanent place and returns that path (or this
-// program's own path when it already is there, or the copy is impossible).
-func installSelf() string {
-	self, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	dst := installedPath()
-	if filepath.Clean(self) == filepath.Clean(dst) {
-		return self
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return self
-	}
-	in, err := os.Open(self)
-	if err != nil {
-		return self
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
-	if err != nil {
-		return self // the installed copy is running, or not writable
-	}
-	_, cerr := io.Copy(out, in)
-	cerr2 := out.Close()
-	if cerr != nil || cerr2 != nil {
-		return self
-	}
-	return dst
+func xmlText(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
 }
 
 func plistContent(path string) string {
@@ -88,13 +63,14 @@ func plistContent(path string) string {
 	<key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>
-`, launchAgentLabel, path)
+`, launchAgentLabel, xmlText(path))
 }
 
+// setAutostart changes what the next login starts, not what runs now: launchd reads the folder
+// then. Loading the agent at once would start a second copy, and unloading it would end this
+// program when it is the agent itself.
 func setAutostart(on bool) error {
-	uid := fmt.Sprintf("gui/%d", os.Getuid())
 	if !on {
-		_ = exec.Command("launchctl", "bootout", uid, launchAgentPath()).Run()
 		if err := os.Remove(launchAgentPath()); err != nil && !os.IsNotExist(err) {
 			return err
 		}
@@ -107,8 +83,7 @@ func setAutostart(on bool) error {
 	if err := os.MkdirAll(filepath.Dir(launchAgentPath()), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(launchAgentPath(), []byte(plistContent(path)), 0o644); err != nil {
-		return err
-	}
-	return exec.Command("launchctl", "bootstrap", uid, launchAgentPath()).Run()
+	return os.WriteFile(launchAgentPath(), []byte(plistContent(path)), 0o644)
 }
+
+func autostartNote() string { return "It starts by itself at your next login.\n" }

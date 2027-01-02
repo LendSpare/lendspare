@@ -11,3 +11,5 @@ import (
 func autostartEnabled() bool { return false }
 
 func setAutostart(bool) error { return errors.New(i18n.T("status.error.autostartUnsupported")) }
+
+func autostartNote() string { return "" }

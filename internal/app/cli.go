@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -19,6 +20,13 @@ import (
 func runSubcommand(name string, args []string) int {
 	if name == "help" {
 		printHelp(os.Stdout)
+		return 0
+	}
+	if name == "autostart" {
+		if err := cliAutostart(args, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "lendspare:", err)
+			return 1
+		}
 		return 0
 	}
 	if _, ok := localCommands[name]; ok {
@@ -65,6 +73,30 @@ func runSubcommand(name string, args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// cliAutostart is the settings page's "Start when I log in"; it needs no running LendSpare.
+func cliAutostart(args []string, w io.Writer) error {
+	switch {
+	case len(args) == 0:
+		fmt.Fprintf(w, "Start when you log in: %s\n", onOff(autostartEnabled()))
+		if autostartEnabled() {
+			fmt.Fprint(w, autostartNote())
+		}
+		return nil
+	case len(args) != 1 || (args[0] != "on" && args[0] != "off"):
+		return errors.New("usage: lendspare autostart [on|off]")
+	}
+	if err := setAutostart(args[0] == "on"); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "Start when you log in: %s\n", args[0])
+	if args[0] == "on" {
+		fmt.Fprint(w, autostartNote())
+	} else {
+		fmt.Fprintln(w, "A LendSpare that runs now goes on.")
+	}
+	return nil
 }
 
 func cliConnections(a *app, w io.Writer) {
@@ -206,6 +238,7 @@ var remoteCommands = [][2]string{
 	{"connect", "connect to a provider"},
 	{"connections", "list the connections"},
 	{"disconnect", "`disconnect <id>`: remove one"},
+	{"autostart", "is LendSpare started when you log in? `autostart on|off` changes it"},
 }
 
 func printHelp(w io.Writer) {
@@ -222,5 +255,5 @@ func printHelp(w io.Writer) {
 	for _, n := range names {
 		fmt.Fprintf(w, "  lendspare %-15s %s\n", n, localCommands[n])
 	}
-	fmt.Fprintln(w, "\nAll but connect, connections, disconnect and setup ask the LendSpare that is running.")
+	fmt.Fprintln(w, "\nAll but connect, connections, disconnect, autostart and setup ask the LendSpare that is running.")
 }

@@ -137,3 +137,5 @@ func setAutostart(on bool) error {
 	}
 	return writeRunValue(runValueName, `"`+path+`"`)
 }
+
+func autostartNote() string { return "It starts by itself when you next sign in to Windows.\n" }
