@@ -764,7 +764,7 @@ func TestAWholeBlockFileThatWasAllHereGoesOnFromItsLastBlock(t *testing.T) {
 	defer root.Close()
 	key := partKey{Site: "site", Folder: dir, Rel: "a.bin"}
 	or := &opRequest{Size: int64(len(data)), Mtime: 1700000000}
-	p, err := fsv.parts.claim(root, key, "r1", or, "")
+	p, err := fsv.parts.claim(root, key, "r1", or, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +774,7 @@ func TestAWholeBlockFileThatWasAllHereGoesOnFromItsLastBlock(t *testing.T) {
 		}
 	}
 	p.pause()
-	again, err := fsv.parts.claim(root, key, "r1", or, "")
+	again, err := fsv.parts.claim(root, key, "r1", or, "", nil)
 	if err != nil || again.offset() != 2*block {
 		t.Fatalf("%v %d", err, again.offset())
 	}
