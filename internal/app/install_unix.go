@@ -10,8 +10,8 @@ import (
 
 // installSelf copies this program to its permanent place and returns that path (or this
 // program's own path when it already is there, or the copy is impossible). The copy takes the
-// place of an older one by a rename: that works while the older one runs, and macOS kills a
-// program whose signed file was overwritten in place.
+// place of an older one by a rename: that works while the older one runs. Overwritten in
+// place, macOS would refuse to start the new one (its signature is remembered with the file).
 func installSelf() string {
 	self, err := os.Executable()
 	if err != nil {
