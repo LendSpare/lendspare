@@ -26,6 +26,7 @@
   "status.paused": "Pozastavené",
   "status.gettingReady": "Pripravuje sa",
   "status.readyWaiting": "Pripravený - čaká na úlohy",
+  "status.downloadingImage": "Sťahuje sa generátor obrázkov (veľký súbor) - ostatné úlohy zatiaľ bežia ďalej",
   "status.working": "Pracuje na úlohe",
   "status.noConnectionCanRun": "Žiadne pripojenie nemôže bežať - pozrite Pripojenia a priečinky",
   "status.computingOff": "Výpočty sú vypnuté",

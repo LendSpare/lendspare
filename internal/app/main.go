@@ -30,7 +30,7 @@ var pageDaemon atomic.Pointer[daemon]
 const (
 	textReady     = "LendSpare is ready" // the command line's English; the tray and the page use status.ready
 	textReadyHint = "Connect from the website where you use LendSpare."
-	daemonVersion = "1.1.0"
+	daemonVersion = "1.2.0"
 )
 
 func pageStatus() map[string]any {

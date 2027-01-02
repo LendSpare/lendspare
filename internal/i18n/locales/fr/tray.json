@@ -25,6 +25,7 @@
   "status.paused": "En pause",
   "status.gettingReady": "Préparation",
   "status.readyWaiting": "Prêt - en attente de tâches",
+  "status.downloadingImage": "Téléchargement du générateur d'images (fichier volumineux) - les autres tâches continuent",
   "status.working": "Tâche en cours",
   "status.noConnectionCanRun": "Aucune connexion ne peut fonctionner - voir Connexions et dossiers",
   "status.computingOff": "Le calcul est désactivé",
