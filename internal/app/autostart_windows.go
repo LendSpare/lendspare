@@ -40,7 +40,7 @@ func openRunKey(access uint32) (syscall.Handle, error) {
 
 func autostartEnabled() bool {
 	if isPackaged() {
-		return false // the package's StartupTask, switched in Windows Settings
+		return startupState() == startupOn
 	}
 	return hasRunValue(runValueName)
 }
@@ -122,7 +122,10 @@ func installSelf() string {
 
 func setAutostart(on bool) error {
 	if isPackaged() {
-		return openStartupSettings()
+		if state, err := setStartup(on); err == nil && (state == startupOn) == on {
+			return nil
+		}
+		return openStartupSettings() // Windows leaves it to the person
 	}
 	if !on {
 		deleteRunValue(runValueName)

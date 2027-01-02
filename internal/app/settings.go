@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,6 +37,11 @@ import (
 
 //go:embed settings.html
 var settingsHTML string
+
+// The website's own favicon (favicon-32x32.png of lendspare.com), put into the page itself.
+//
+//go:embed favicon.png
+var faviconPNG []byte
 
 type settingsServer struct {
 	token string
@@ -177,6 +183,7 @@ func (s *settingsServer) page() string {
 	data, _ := json.Marshal(map[string]any{"lang": lang, "pref": pref, "system": i18n.Name(i18n.SystemLanguage()),
 		"langs": i18n.Supported, "msgs": i18n.Messages(lang)}) // json escapes < > &, so it cannot end the script
 	page := strings.Replace(settingsHTML, `<html lang="en">`, `<html lang="`+lang+`">`, 1)
+	page = strings.Replace(page, `href="data:,"`, `href="data:image/png;base64,`+base64.StdEncoding.EncodeToString(faviconPNG)+`"`, 1)
 	return strings.Replace(page, "/*I18N*/null", string(data), 1)
 }
 
@@ -188,6 +195,16 @@ func writeJSON(w http.ResponseWriter, v any) {
 func strField(body map[string]any, k string) string {
 	v, _ := body[k].(string)
 	return strings.TrimSpace(v)
+}
+func strList(body map[string]any, k string) []string {
+	list, _ := body[k].([]any)
+	out := []string{}
+	for _, v := range list {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 func boolField(body map[string]any, k string) bool { v, _ := body[k].(bool); return v }
 
@@ -220,7 +237,11 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 				return nil, err
 			}
 		}
-		sc, err := st.addShare(strField(body, "path"), strField(body, "name"))
+		conns := strList(body, "connections")
+		if err := s.folderConnections(conns); err != nil {
+			return nil, err
+		}
+		sc, err := st.addShare(strField(body, "path"), strField(body, "name"), conns...)
 		if err != nil {
 			return nil, err
 		}
@@ -234,6 +255,8 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 			return nil, errT("settings.badSettings")
 		}
 		return st.updateShare(strField(body, "name"), upd)
+	case "POST /api/shares/pause":
+		return map[string]any{"ok": true}, st.setSharePaused(strField(body, "name"), boolField(body, "paused"))
 	case "POST /api/shares/remove":
 		return map[string]any{"ok": true}, st.removeShare(strField(body, "name"))
 	case "POST /api/answer":
@@ -259,7 +282,8 @@ func (s *settingsServer) api(r *http.Request, body map[string]any) (any, error) 
 	case "POST /api/open-privacy":
 		return map[string]any{"ok": true}, openPrivacySettings(strField(body, "pane"))
 	case "POST /api/autostart":
-		return map[string]any{"ok": true}, setAutostart(boolField(body, "enabled"))
+		err := setAutostart(boolField(body, "enabled"))
+		return map[string]any{"ok": err == nil, "startup": startupState()}, err
 	case "POST /api/restart":
 		go restartSelf()
 		return map[string]any{"ok": true}, nil
@@ -295,6 +319,7 @@ func (s *settingsServer) stateJSON() map[string]any {
 		"pipelineTrust": snap.PipelineTrust, "fingerprint": fingerprint(s.files.key.PublicKey().Bytes()),
 		"autostart":        autostartEnabled(),
 		"autostartManaged": isPackaged(),
+		"startup":          startupState(),
 	}
 	if exe, err := os.Executable(); err == nil {
 		out["exe"] = exe // what to add to Full Disk Access by hand on macOS

@@ -27,7 +27,7 @@ var localCommands = map[string]string{
 	"gpus":      "list the NVIDIA cards; `gpus on|off <number or UUID>...` chooses which LendSpare may use",
 	"limits":    "show the limits; `limits --max-temp 80 --busy-load 30 --only-between 22:00-07:00` changes them (`--only-between off`)",
 	"compute":   "`compute <connection id> on|off`: offer this computer's computing to a connection",
-	"folders":   "list shared folders; `folders add <path> [name]`, `remove <name>`, `grant|revoke <name> <connection id>`, `set <name> write=on delete=off shared=on`",
+	"folders":   "list shared folders; `folders add <path> [name]`, `remove <name>`, `grant|revoke <name> <connection id>`, `set <name> write=on delete=off paused=on`",
 	"sites":     "list the sites allowed into folders; `sites revoke <key>`",
 	"questions": "list what sites are waiting for you to decide; `answer` decides",
 	"answer":    "`answer <question id> allow|deny|later` (a file conflict: replace|keep|replace-all)",
@@ -139,6 +139,7 @@ type cliState struct {
 		Compute bool     `json:"compute"`
 		Scopes  []string `json:"scopes"`
 		Reason  string   `json:"reason"`
+		Nothing bool     `json:"offersNothing"`
 	} `json:"connections"`
 	Shares []struct {
 		Config  shareConfig `json:"config"`
@@ -257,6 +258,8 @@ func printStatus(st *cliState, w io.Writer) {
 			state := c.State
 			if c.Paused {
 				state = "paused"
+			} else if state == stateConnected && c.Nothing {
+				state = "paired, nothing shared yet"
 			}
 			line := fmt.Sprintf("  %s  %s  %s", c.ID, c.Host, state)
 			if containsFold(c.Scopes, scopeCompute) {
@@ -269,7 +272,7 @@ func printStatus(st *cliState, w io.Writer) {
 		}
 	}
 	if len(st.Shares) > 0 {
-		fmt.Fprintf(w, "Folders: %d shared (`lendspare folders`)\n", len(st.Shares))
+		fmt.Fprintf(w, "Folders: %d (`lendspare folders`)\n", len(st.Shares))
 	}
 	for _, s := range st.Shares {
 		if s.LowDisk != nil {
@@ -410,14 +413,14 @@ func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error
 		}
 		for _, s := range st.Shares {
 			c := s.Config
-			fmt.Fprintf(w, "%s  %s  shared=%s write=%s delete=%s  %s\n", c.Name, c.Path, onOff(c.Enabled), onOff(c.Writable), onOff(c.AllowDelete), s.State)
+			fmt.Fprintf(w, "%s  %s  paused=%s write=%s delete=%s  %s\n", c.Name, c.Path, onOff(!c.Enabled), onOff(c.Writable), onOff(c.AllowDelete), s.State)
 			if s.LowDisk != nil {
 				fmt.Fprintf(w, "    ! low disk space: %s\n", s.LowDisk.text())
 			}
 			if len(c.Connections) == 0 {
-				fmt.Fprintln(w, "    granted to no connection yet: `lendspare folders grant "+c.Name+" <connection id>`")
+				fmt.Fprintln(w, "    shared with no site yet: `lendspare folders grant "+c.Name+" <connection id>`")
 			} else {
-				fmt.Fprintln(w, "    granted to: "+strings.Join(c.Connections, ", "))
+				fmt.Fprintln(w, "    shared with: "+strings.Join(c.Connections, ", "))
 			}
 		}
 		return nil
@@ -434,7 +437,7 @@ func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error
 		if err := api.post("/api/shares", map[string]any{"path": args[1], "name": name, "typed": true}, &out); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "Shared %s as %q, read-only, with no connection yet: `lendspare folders grant %s <connection id>`.\n", out.Share.Path, out.Share.Name, out.Share.Name)
+		fmt.Fprintf(w, "Added %s as %q, read-only, shared with no site yet: `lendspare folders grant %s <connection id>`.\n", out.Share.Path, out.Share.Name, out.Share.Name)
 		return nil
 	case args[0] == "remove" && len(args) == 2:
 		if err := api.post("/api/shares/remove", map[string]any{"name": args[1]}, nil); err != nil {
@@ -451,7 +454,7 @@ func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error
 	case args[0] == "set" && len(args) >= 3:
 		return cliFolderSet(st, args[1], args[2:], api, w)
 	}
-	return errors.New("usage: lendspare folders [add <path> [name] | remove <name> | grant|revoke <name> <connection id> | set <name> write=on|off delete=on|off shared=on|off]")
+	return errors.New("usage: lendspare folders [add <path> [name] | remove <name> | grant|revoke <name> <connection id> | set <name> write=on|off delete=on|off paused=on|off]")
 }
 
 func cliFolderSet(st *cliState, name string, pairs []string, api localCaller, w io.Writer) error {
@@ -475,16 +478,18 @@ func cliFolderSet(st *cliState, name string, pairs []string, api localCaller, w 
 			sc.Writable = on
 		case "delete":
 			sc.AllowDelete = on
-		case "shared":
+		case "paused":
+			sc.Enabled = !on
+		case "shared": // its name until 1.1
 			sc.Enabled = on
 		default:
-			return fmt.Errorf("%s: write, delete or shared", k)
+			return fmt.Errorf("%s: write, delete or paused", k)
 		}
 	}
 	if err := api.post("/api/shares/update", map[string]any{"name": name, "share": sc}, nil); err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "%s: shared=%s write=%s delete=%s\n", name, onOff(sc.Enabled), onOff(sc.Writable), onOff(sc.AllowDelete))
+	fmt.Fprintf(w, "%s: paused=%s write=%s delete=%s\n", name, onOff(!sc.Enabled), onOff(sc.Writable), onOff(sc.AllowDelete))
 	return nil
 }
 

@@ -80,7 +80,7 @@
   "connect.title": "Se connecter à {host}",
   "connect.tooManyAttempts": "Trop de tentatives. Attendez quelques minutes et réessayez.",
   "connect.tooManyPending": "trop de connexions attendent une réponse - autorisez-en ou annulez-en une d'abord",
-  "folders.alreadyShared": "ce dossier est déjà partagé sous le nom {name}",
+  "folders.alreadyShared": "ce dossier est déjà dans la liste sous le nom {name}",
   "folders.chooserFailed": "le sélecteur de dossier n'a pas pu s'ouvrir - collez plutôt le chemin",
   "folders.dialogFailed": "la boîte de dialogue de dossier n'a pas pu s'ouvrir - collez plutôt le chemin",
   "folders.forbiddenOwn": "ce dossier contient (ou se trouve dans) les propres paramètres de ce programme, son jeton et sa clé - il ne peut pas être partagé",

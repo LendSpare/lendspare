@@ -157,7 +157,11 @@ func (a *trayApp) firstRunTip() {
 		return
 	}
 	_ = os.WriteFile(marker, []byte("1"), 0o600)
-	a.balloon(i18n.T("notify.firstRun.title"), i18n.T("notify.firstRun.text"))
+	text := i18n.T("notify.firstRun.text")
+	if windowsRelease() == 10 {
+		text = i18n.T("notify.firstRun.textWin10")
+	}
+	a.balloon(i18n.T("notify.firstRun.title"), text)
 }
 
 func (a *trayApp) balloon(title, text string) {
@@ -218,7 +222,7 @@ func (a *trayApp) showMenu() {
 	if autostartEnabled() {
 		flags |= mfChecked
 	}
-	if isPackaged() {
+	if s := startupState(); isPackaged() && s != startupOn && s != startupOff {
 		add(flags, idAutostart, i18n.T("tray.startWithWindowsPage")) // opens Windows' Startup apps page
 	} else {
 		add(flags, idAutostart, i18n.T("tray.startWithWindows"))

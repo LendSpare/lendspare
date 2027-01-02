@@ -51,7 +51,16 @@ func (s *settingsServer) connectionsAPI(method, path string, body map[string]any
 		if s.files == nil {
 			return nil, true, errT("settings.filesNotStarted")
 		}
-		return map[string]any{"ok": true}, true, s.files.store.setGrant(strField(body, "name"), c.ID, boolField(body, "granted"))
+		return map[string]any{"ok": true}, true, s.files.store.setGrant(strField(body, "name"), c.ID, boolField(body, "granted"), accountKey(c))
+	case "POST /api/shares/former": // share these again after a reconnect; no names: none of them
+		c, ok := a.mgr.get(strField(body, "connection"))
+		if !ok || !c.has(scopeFiles) || !a.mgr.usable(c) {
+			return nil, true, errT("settings.noFolderPermission")
+		}
+		if s.files == nil {
+			return nil, true, errT("settings.filesNotStarted")
+		}
+		return map[string]any{"ok": true}, true, s.files.store.settleFormer(c.ID, accountKey(c), a.mgr.deadTwins(c), strList(body, "names"))
 	case "POST /api/deeplink-handler":
 		on := boolField(body, "enabled")
 		if err := a.mgr.setDeepLink(on); err != nil {
@@ -65,6 +74,52 @@ func (s *settingsServer) connectionsAPI(method, path string, body map[string]any
 	return nil, false, nil
 }
 
+// offer is what a connection's provider may use on this computer right now. With nothing in it
+// the provider is not contacted at all (capsFor, runFiles), so its website shows no live computer.
+type offer struct {
+	compute bool
+	folders []string
+}
+
+func (o offer) nothing() bool { return !o.compute && len(o.folders) == 0 }
+
+func (a *app) offers(c connection) offer {
+	o := offer{folders: []string{}}
+	if !a.mgr.usable(c) || c.Paused {
+		return o
+	}
+	o.compute = c.Compute && c.has(scopeCompute)
+	if a.files != nil && c.has(scopeFiles) {
+		for _, s := range a.files.store.snapshot().Shares {
+			if s.Enabled && s.grantedTo(c.ID) {
+				o.folders = append(o.folders, s.Name)
+			}
+		}
+	}
+	return o
+}
+
+// formerFolders: what this account had before it was connected again, to offer once more.
+func (a *app) formerFolders(c connection) []string {
+	if a.files == nil || !c.has(scopeFiles) || !a.mgr.usable(c) || c.Account == "" {
+		return []string{}
+	}
+	return a.files.store.formerShares(c.ID, accountKey(c), a.mgr.deadTwins(c))
+}
+
+// folderConnections checks the sites chosen for a new folder.
+func (s *settingsServer) folderConnections(ids []string) error {
+	for _, id := range ids {
+		if s.app == nil {
+			return errT("settings.noFolderPermission")
+		}
+		if c, ok := s.app.mgr.get(id); !ok || !c.has(scopeFiles) {
+			return errT("settings.noFolderPermission")
+		}
+	}
+	return nil
+}
+
 // connectionsState is added to the page's state.
 func (s *settingsServer) connectionsState(out map[string]any) {
 	a := s.app
@@ -73,7 +128,10 @@ func (s *settingsServer) connectionsState(out map[string]any) {
 	}
 	conns := []map[string]any{}
 	for _, c := range a.mgr.list() {
-		conns = append(conns, a.mgr.view(c))
+		v, o := a.mgr.view(c), a.offers(c)
+		v["offersCompute"], v["offersFolders"], v["offersNothing"] = o.compute, o.folders, o.nothing()
+		v["formerFolders"] = a.formerFolders(c)
+		conns = append(conns, v)
 	}
 	out["connections"] = conns
 	out["pending"] = a.pair.list()

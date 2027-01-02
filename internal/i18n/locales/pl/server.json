@@ -81,7 +81,7 @@
   "connect.title": "Połącz z {host}",
   "connect.tooManyAttempts": "Zbyt wiele prób. Poczekaj kilka minut i spróbuj ponownie.",
   "connect.tooManyPending": "zbyt wiele połączeń czeka na odpowiedź - najpierw zezwól na jedno lub anuluj je",
-  "folders.alreadyShared": "ten folder jest już udostępniony jako {name}",
+  "folders.alreadyShared": "ten folder jest już na liście jako {name}",
   "folders.chooserFailed": "nie udało się otworzyć wyboru folderu - wklej zamiast tego ścieżkę",
   "folders.dialogFailed": "nie udało się otworzyć okna folderu - wklej zamiast tego ścieżkę",
   "folders.forbiddenOwn": "ten folder zawiera (lub jest wewnątrz) własne ustawienia tego programu, jego token i klucz - nie można go udostępnić",

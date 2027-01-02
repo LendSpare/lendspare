@@ -124,6 +124,9 @@ func TestCLIFolders(t *testing.T) {
 	if err != nil || !strings.Contains(f.posts[0], `"writable":true`) || !strings.Contains(f.posts[0], `"enabled":false`) || !strings.Contains(f.posts[0], `"connections":["c1"]`) {
 		t.Fatalf("set keeps the rest of the folder: %v %v", f.posts, err)
 	}
+	if f, _, err = runFake(t, "folders", "set", "site", "paused=on"); err != nil || !strings.Contains(f.posts[0], `"enabled":false`) {
+		t.Fatalf("paused=on: %v %v", f.posts, err)
+	}
 	if _, _, err = runFake(t, "folders", "set", "nope", "write=on"); err == nil {
 		t.Fatal("unknown folder accepted")
 	}

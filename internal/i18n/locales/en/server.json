@@ -80,7 +80,7 @@
   "connect.title": "Connect to {host}",
   "connect.tooManyAttempts": "Too many attempts. Wait a few minutes and try again.",
   "connect.tooManyPending": "too many connections are waiting for an answer - allow or cancel one first",
-  "folders.alreadyShared": "this folder is already shared as {name}",
+  "folders.alreadyShared": "this folder is already in the list as {name}",
   "folders.chooserFailed": "the folder chooser could not open - paste the path instead",
   "folders.dialogFailed": "the folder dialog could not open - paste the path instead",
   "folders.forbiddenOwn": "this folder holds (or is inside) this program's own settings, its token and its key - it cannot be shared",

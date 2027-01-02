@@ -43,6 +43,9 @@ type shareConfig struct {
 	QuotaBytes    int64  `json:"quotaBytes"` // always set: sites fill the folder up to it and no further
 	// Connections lists the connection ids this folder is granted to; nobody else is told it exists.
 	Connections []string `json:"connections"`
+	// Former lists the accounts (accountKey) this folder was shared with until the connection was
+	// removed. It grants nothing: after a reconnect the page offers to share it again.
+	Former []string `json:"former,omitempty"`
 }
 
 // siteGrant: a site key the person approved, and for which shares.
@@ -167,8 +170,9 @@ func cleanShareName(name string) string {
 	return name
 }
 
-// addShare shares a folder (read-only, asking on conflicts) under the given name or its own.
-func (st *filesStore) addShare(path, name string) (shareConfig, error) {
+// addShare adds a folder (read-only, asking on conflicts) under the given name or its own, and
+// shares it with the given connections; with none, no site is told about it.
+func (st *filesStore) addShare(path, name string, conns ...string) (shareConfig, error) {
 	abs, err := filepath.Abs(strings.TrimSpace(path))
 	if err != nil || strings.TrimSpace(path) == "" {
 		return shareConfig{}, errT("folders.giveFullPath")
@@ -190,17 +194,27 @@ func (st *filesStore) addShare(path, name string) (shareConfig, error) {
 	defer st.mu.Unlock()
 	for i, s := range st.s.Shares {
 		if samePath(s.Path, abs) {
-			if s.Enabled {
+			// Choosing a folder that is here already ends its pause and adds the chosen sites; the
+			// settings it had stay.
+			news := false
+			for _, c := range conns {
+				news = news || !s.grantedTo(c)
+			}
+			if s.Enabled && !news {
 				return shareConfig{}, errT("folders.alreadyShared", "name", strconv.Quote(s.Name))
 			}
-			// Unticked "Shared" is how a folder stops being shared (the page has no remove
-			// button); choosing it again ticks it back, with the settings it had.
 			st.s.Shares[i].Enabled = true
+			for _, c := range conns {
+				st.s.Shares[i].grantTo(c)
+			}
 			return st.s.Shares[i], st.changed()
 		}
 	}
 	name = st.uniqueShareName(name, "")
 	sc := shareConfig{Name: name, Path: abs, Enabled: true, OnConflict: conflictAsk, QuotaBytes: defaultQuota}
+	for _, c := range conns {
+		sc.grantTo(c)
+	}
 	st.s.Shares = append(st.s.Shares, sc)
 	return sc, st.changed()
 }
@@ -259,10 +273,26 @@ func (st *filesStore) updateShare(name string, upd shareConfig) (shareConfig, er
 			upd.QuotaBytes = defaultQuota
 		}
 		upd.Name, upd.Path = newName, s.Path
+		// Who it is shared with changes only through setGrant and the like: a form filled in before
+		// a site was unticked must not tick it back.
+		upd.Connections, upd.Former = s.Connections, s.Former
 		st.s.Shares[i] = upd
 		return upd, st.changed()
 	}
 	return shareConfig{}, errT("folders.noSuchShare")
+}
+
+// setSharePaused stops a folder for every site, or lets it go on; who it is shared with stays.
+func (st *filesStore) setSharePaused(name string, paused bool) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i, s := range st.s.Shares {
+		if strings.EqualFold(s.Name, name) {
+			st.s.Shares[i].Enabled = !paused
+			return st.changed()
+		}
+	}
+	return errT("folders.noSuchShare")
 }
 
 func (st *filesStore) removeShare(name string) error {
@@ -509,6 +539,23 @@ func riskyForWriting(abs string) string {
 // grantedTo: is this folder offered through this connection?
 func (s shareConfig) grantedTo(conn string) bool { return conn != "" && contains(s.Connections, conn) }
 
+// grantTo appends to a fresh slice: a copy of the config may share the old one.
+func (s *shareConfig) grantTo(conn string) {
+	if conn != "" && !s.grantedTo(conn) {
+		s.Connections = append(append([]string{}, s.Connections...), conn)
+	}
+}
+
+func dropString(list []string, drop ...string) []string {
+	out := []string{}
+	for _, v := range list {
+		if !contains(drop, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 // shareFor finds a folder by name only if it is granted to the connection asking.
 func (st *filesStore) shareFor(name, conn string) (shareConfig, bool) {
 	s, ok := st.share(name)
@@ -519,40 +566,81 @@ func (st *filesStore) shareFor(name, conn string) (shareConfig, bool) {
 }
 
 // setGrant grants a folder to one connection or takes it back; other connections keep theirs.
-func (st *filesStore) setGrant(name, conn string, on bool) error {
+// account is that connection's accountKey: the person has decided now, so nothing is offered back.
+func (st *filesStore) setGrant(name, conn string, on bool, account ...string) error {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for i, s := range st.s.Shares {
 		if !strings.EqualFold(s.Name, name) {
 			continue
 		}
-		kept := []string{}
-		for _, c := range s.Connections {
-			if c != conn {
-				kept = append(kept, c)
-			}
-		}
+		st.s.Shares[i].Connections = dropString(s.Connections, conn)
+		st.s.Shares[i].Former = dropString(s.Former, account...)
 		if on {
-			kept = append(kept, conn)
+			st.s.Shares[i].grantTo(conn)
 		}
-		st.s.Shares[i].Connections = kept
 		return st.changed()
 	}
 	return errT("folders.noSuchShare")
 }
 
-// forgetConnection drops a removed connection from every folder's grants.
-func (st *filesStore) forgetConnection(id string) {
+// forgetConnection drops a removed connection from every folder's grants and remembers, by the
+// account's key, which folders they were.
+func (st *filesStore) forgetConnection(id, account string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	for i := range st.s.Shares {
-		kept := []string{}
-		for _, c := range st.s.Shares[i].Connections {
-			if c != id {
-				kept = append(kept, c)
-			}
+	for i, s := range st.s.Shares {
+		if !s.grantedTo(id) {
+			continue
 		}
-		st.s.Shares[i].Connections = kept
+		st.s.Shares[i].Connections = dropString(s.Connections, id)
+		if account != "" {
+			st.s.Shares[i].Former = append(dropString(s.Former, account), account)
+		}
 	}
 	_ = st.save()
+}
+
+// formerShares names the folders an account had before it was connected again as conn: through a
+// removed connection (Former), or through dead ones that are still listed.
+func (st *filesStore) formerShares(conn, account string, dead []string) []string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := []string{}
+	for _, s := range st.s.Shares {
+		if !s.grantedTo(conn) && s.hadAccount(account, dead) {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+func (s shareConfig) hadAccount(account string, dead []string) bool {
+	if contains(s.Former, account) {
+		return true
+	}
+	for _, d := range dead {
+		if s.grantedTo(d) {
+			return true
+		}
+	}
+	return false
+}
+
+// settleFormer is the person's answer to that offer: share the named folders with conn again, or
+// with no names none of them. Either way nothing is offered again.
+func (st *filesStore) settleFormer(conn, account string, dead, names []string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i, s := range st.s.Shares {
+		if !s.hadAccount(account, dead) {
+			continue
+		}
+		st.s.Shares[i].Connections = dropString(s.Connections, dead...)
+		st.s.Shares[i].Former = dropString(s.Former, account)
+		if containsFold(names, s.Name) {
+			st.s.Shares[i].grantTo(conn)
+		}
+	}
+	return st.changed()
 }
