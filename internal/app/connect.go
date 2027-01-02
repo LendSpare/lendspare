@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -576,7 +577,7 @@ func (p *pairer) runDevice(ctx context.Context, e *pending) (connection, provide
 	e.userCode, e.verifyURL = start.UserCode, start.VerifyURL
 	p.mu.Unlock()
 	if p.openURL != nil {
-		if err := p.openURL(start.VerifyURL); err != nil {
+		if err := p.openURL(start.VerifyURL); err != nil && !errors.Is(err, errNoDesktop) {
 			log.Printf("[connect] could not open a browser (%v)", err)
 		}
 	}
@@ -633,9 +634,15 @@ func browserCommand(goos, url string) (string, []string) {
 	}
 }
 
+// errNoDesktop: a server; the address is shown in the terminal anyway.
+var errNoDesktop = errors.New("no desktop to open a browser on")
+
 func openBrowser(url string) error {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return fmt.Errorf("refusing to open %q", url)
+	}
+	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		return errNoDesktop
 	}
 	name, args := browserCommand(runtime.GOOS, url)
 	return proc.Command(name, args...).Start()

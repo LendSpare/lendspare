@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +27,8 @@ var localCommands = map[string]string{
 	"resume":    "resume computing",
 	"gpus":      "list the NVIDIA cards; `gpus on|off <number or UUID>...` chooses which LendSpare may use",
 	"limits":    "show the limits; `limits --max-temp 80 --busy-load 30 --only-between 22:00-07:00` changes them (`--only-between off`)",
-	"compute":   "`compute <connection id> on|off`: offer this computer's computing to a connection",
-	"folders":   "list shared folders; `folders add <path> [name]`, `remove <name>`, `grant|revoke <name> <connection id>`, `set <name> write=on delete=off paused=on`",
+	"compute":   "`compute <connection> on|off`: offer this computer's computing to a connection",
+	"folders":   "list shared folders; `folders add <path> [name]`, `remove <name>`, `grant|revoke <name> <connection>`, `again <connection>` (the folders it had before you disconnected), `set <name> write=on delete=off paused=on quota=20GB conflict=ask`",
 	"sites":     "list the sites allowed into folders; `sites revoke <key>`",
 	"questions": "list what sites are waiting for you to decide; `answer` decides",
 	"answer":    "`answer <question id> allow|deny|later` (a file conflict: replace|keep|replace-all)",
@@ -131,23 +132,27 @@ type cliState struct {
 		Host  string    `json:"host"`
 		Since time.Time `json:"since"`
 	} `json:"firewall"`
-	Connections []struct {
-		ID      string   `json:"id"`
-		Host    string   `json:"host"`
-		State   string   `json:"state"`
-		Paused  bool     `json:"paused"`
-		Compute bool     `json:"compute"`
-		Scopes  []string `json:"scopes"`
-		Reason  string   `json:"reason"`
-		Nothing bool     `json:"offersNothing"`
-	} `json:"connections"`
-	Shares []struct {
+	Connections []cliConnection `json:"connections"`
+	Shares      []struct {
 		Config  shareConfig `json:"config"`
 		State   string      `json:"state"`
 		LowDisk *diskSpace  `json:"lowDisk"`
 	} `json:"shares"`
 	Sites     []siteGrant `json:"sites"`
 	Questions []question  `json:"questions"`
+}
+
+type cliConnection struct {
+	ID      string   `json:"id"`
+	Host    string   `json:"host"`
+	State   string   `json:"state"`
+	Paused  bool     `json:"paused"`
+	Compute bool     `json:"compute"`
+	Scopes  []string `json:"scopes"`
+	Reason  string   `json:"reason"`
+	Nothing bool     `json:"offersNothing"`
+	Offers  bool     `json:"offersCompute"`
+	Former  []string `json:"formerFolders"`
 }
 
 type cliCard struct {
@@ -182,16 +187,28 @@ func runLocal(name string, args []string, api localCaller, w io.Writer) error {
 		return nil
 	case "compute":
 		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-			return errors.New("usage: lendspare compute <connection id> on|off (ids: `lendspare connections`)")
+			return errors.New("usage: lendspare compute <connection> on|off (its id or host: `lendspare connections`)")
 		}
-		if err := api.post("/api/connections/compute", map[string]any{"id": args[0], "enabled": args[1] == "on"}, nil); err != nil {
+		st, err := loadState(api)
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "Computing for %s: %s.\n", args[0], args[1])
+		c, err := findConnection(st, args[0])
+		if err != nil {
+			return err
+		}
+		if err := api.post("/api/connections/compute", map[string]any{"id": c.ID, "enabled": args[1] == "on"}, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "Computing for %s: %s.\n", c.Host, args[1])
 		return nil
 	case "answer":
 		if len(args) != 2 {
 			return errors.New("usage: lendspare answer <question id> allow|deny|later|replace|keep|replace-all")
+		}
+		if args[1] == "later" { // it stays open
+			fmt.Fprintln(w, "It stays in `lendspare questions`.")
+			return nil
 		}
 		if err := api.post("/api/answer", map[string]any{"id": args[0], "answer": args[1]}, nil); err != nil {
 			return err
@@ -241,6 +258,8 @@ func printStatus(st *cliState, w io.Writer) {
 			state = "stepped aside: you are using the graphics card"
 		case c.Hot:
 			state = "graphics card too hot: no GPU work until it cools"
+		case !anyOffers(st):
+			state = "off: offered to no connection (`lendspare compute <connection> on`)"
 		}
 		fmt.Fprintf(w, "Computing: %s\n", state)
 		if c.LastYield != "" {
@@ -271,6 +290,7 @@ func printStatus(st *cliState, w io.Writer) {
 			fmt.Fprintln(w, line)
 		}
 	}
+	printFormer(st, w)
 	if len(st.Shares) > 0 {
 		fmt.Fprintf(w, "Folders: %d (`lendspare folders`)\n", len(st.Shares))
 	}
@@ -282,6 +302,15 @@ func printStatus(st *cliState, w io.Writer) {
 	if n := len(st.Questions); n > 0 {
 		fmt.Fprintf(w, "! %d question(s) waiting for you: `lendspare questions`\n", n)
 	}
+}
+
+func anyOffers(st *cliState) bool {
+	for _, c := range st.Connections {
+		if c.Offers {
+			return true
+		}
+	}
+	return false
 }
 
 func printCards(cards []cliCard, hasGPU bool, w io.Writer) {
@@ -417,16 +446,23 @@ func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error
 			if s.LowDisk != nil {
 				fmt.Fprintf(w, "    ! low disk space: %s\n", s.LowDisk.text())
 			}
-			if len(c.Connections) == 0 {
-				fmt.Fprintln(w, "    shared with no site yet: `lendspare folders grant "+c.Name+" <connection id>`")
+			if hosts := hostsOf(st, c.Connections); len(hosts) == 0 {
+				fmt.Fprintln(w, "    shared with no site yet: `lendspare folders grant "+shellWord(c.Name)+" <connection>`")
 			} else {
-				fmt.Fprintln(w, "    shared with: "+strings.Join(c.Connections, ", "))
+				fmt.Fprintln(w, "    shared with: "+strings.Join(hosts, ", "))
 			}
+			fmt.Fprintf(w, "    quota=%s conflict=%s programs=%s hidden=%s\n", strings.ReplaceAll(humanSize(quotaOf(c)), " ", ""), firstNonEmpty(c.OnConflict, conflictAsk), onOff(c.AllowPrograms), onOff(c.AllowHidden))
 		}
+		printFormer(st, w)
 		return nil
 	}
 	switch {
 	case args[0] == "add" && (len(args) == 2 || len(args) == 3):
+		// The running LendSpare has another current folder than this terminal.
+		path, err := filepath.Abs(args[1])
+		if err != nil {
+			return err
+		}
 		name := ""
 		if len(args) == 3 {
 			name = args[2]
@@ -434,10 +470,10 @@ func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error
 		var out struct {
 			Share shareConfig `json:"share"`
 		}
-		if err := api.post("/api/shares", map[string]any{"path": args[1], "name": name, "typed": true}, &out); err != nil {
+		if err := api.post("/api/shares", map[string]any{"path": path, "name": name, "typed": true}, &out); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "Added %s as %q, read-only, shared with no site yet: `lendspare folders grant %s <connection id>`.\n", out.Share.Path, out.Share.Name, out.Share.Name)
+		fmt.Fprintf(w, "Added %s as %q, read-only, shared with no site yet: `lendspare folders grant %s <connection>`.\n", out.Share.Path, out.Share.Name, shellWord(out.Share.Name))
 		return nil
 	case args[0] == "remove" && len(args) == 2:
 		if err := api.post("/api/shares/remove", map[string]any{"name": args[1]}, nil); err != nil {
@@ -446,15 +482,25 @@ func cliFolders(st *cliState, args []string, api localCaller, w io.Writer) error
 		fmt.Fprintf(w, "%s is no longer shared. Its files are untouched.\n", args[1])
 		return nil
 	case (args[0] == "grant" || args[0] == "revoke") && len(args) == 3:
-		if err := api.post("/api/shares/grant", map[string]any{"name": args[1], "connection": args[2], "granted": args[0] == "grant"}, nil); err != nil {
+		c, err := findConnection(st, args[2])
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "%s: %sed for %s.\n", args[1], strings.TrimSuffix(args[0], "e"), args[2])
+		if err := api.post("/api/shares/grant", map[string]any{"name": args[1], "connection": c.ID, "granted": args[0] == "grant"}, nil); err != nil {
+			return err
+		}
+		if args[0] == "grant" {
+			fmt.Fprintf(w, "%s: shared with %s.\n", args[1], c.Host)
+		} else {
+			fmt.Fprintf(w, "%s: no longer shared with %s.\n", args[1], c.Host)
+		}
 		return nil
+	case args[0] == "again" && len(args) >= 2:
+		return cliFoldersAgain(st, args[1:], api, w)
 	case args[0] == "set" && len(args) >= 3:
 		return cliFolderSet(st, args[1], args[2:], api, w)
 	}
-	return errors.New("usage: lendspare folders [add <path> [name] | remove <name> | grant|revoke <name> <connection id> | set <name> write=on|off delete=on|off paused=on|off]")
+	return errors.New("usage: lendspare folders [add <path> [name] | remove <name> | grant|revoke <name> <connection> | again <connection> [none | <name>...] | set <name> write=on|off delete=on|off paused=on|off quota=20GB conflict=ask|newer|never programs=on|off hidden=on|off]")
 }
 
 func cliFolderSet(st *cliState, name string, pairs []string, api localCaller, w io.Writer) error {
@@ -469,6 +515,21 @@ func cliFolderSet(st *cliState, name string, pairs []string, api localCaller, w 
 	}
 	for _, p := range pairs {
 		k, v, _ := strings.Cut(p, "=")
+		switch k {
+		case "quota":
+			n, err := parseSize(v)
+			if err != nil {
+				return err
+			}
+			sc.QuotaBytes = n
+			continue
+		case "conflict":
+			if v != conflictAsk && v != conflictNewer && v != conflictNever {
+				return fmt.Errorf("%s: ask, newer (a newer file replaces an older one) or never", p)
+			}
+			sc.OnConflict = v
+			continue
+		}
 		if v != "on" && v != "off" {
 			return fmt.Errorf("%s: on or off", p)
 		}
@@ -478,19 +539,46 @@ func cliFolderSet(st *cliState, name string, pairs []string, api localCaller, w 
 			sc.Writable = on
 		case "delete":
 			sc.AllowDelete = on
+		case "programs":
+			sc.AllowPrograms = on
+		case "hidden":
+			sc.AllowHidden = on
 		case "paused":
 			sc.Enabled = !on
 		case "shared": // its name until 1.1
 			sc.Enabled = on
 		default:
-			return fmt.Errorf("%s: write, delete or paused", k)
+			return fmt.Errorf("%s: write, delete, paused, quota, conflict, programs or hidden", k)
 		}
 	}
 	if err := api.post("/api/shares/update", map[string]any{"name": name, "share": sc}, nil); err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "%s: paused=%s write=%s delete=%s\n", name, onOff(!sc.Enabled), onOff(sc.Writable), onOff(sc.AllowDelete))
+	fmt.Fprintf(w, "%s: saved. `lendspare folders` lists its settings.\n", name)
 	return nil
+}
+
+// parseSize reads "20GB", "500 MB" or "1.5TB"; a bare number is GB, as on the settings page.
+func parseSize(s string) (int64, error) {
+	num, unit := strings.ToUpper(strings.ReplaceAll(s, " ", "")), int64(1<<30)
+	for suffix, u := range map[string]int64{"MB": 1 << 20, "GB": 1 << 30, "TB": 1 << 40} {
+		if rest, ok := strings.CutSuffix(num, suffix); ok {
+			num, unit = rest, u
+		}
+	}
+	f, err := strconv.ParseFloat(num, 64)
+	if n := f * float64(unit); err == nil && n >= 1<<20 && n < 1<<60 {
+		return int64(n), nil
+	}
+	return 0, fmt.Errorf("quota=%s: a size like 500MB, 20GB or 1.5TB", s)
+}
+
+// shellWord quotes a folder's name for a command to copy.
+func shellWord(s string) string {
+	if strings.ContainsAny(s, " '$&();`!#~") {
+		return `"` + strings.NewReplacer("$", `\$`, "`", "\\`").Replace(s) + `"`
+	}
+	return s
 }
 
 func cliSites(st *cliState, args []string, api localCaller, w io.Writer) error {

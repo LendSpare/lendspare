@@ -2,6 +2,8 @@ package app
 
 import (
 	"strings"
+
+	"github.com/LendSpare/lendspare/internal/i18n"
 )
 
 // The settings page's calls about connections. They are reached only with the page's token and
@@ -126,14 +128,17 @@ func (s *settingsServer) connectionsState(out map[string]any) {
 	if a == nil {
 		return
 	}
-	conns := []map[string]any{}
+	conns, computing := []map[string]any{}, false
 	for _, c := range a.mgr.list() {
 		v, o := a.mgr.view(c), a.offers(c)
 		v["offersCompute"], v["offersFolders"], v["offersNothing"] = o.compute, o.folders, o.nothing()
 		v["formerFolders"] = a.formerFolders(c)
-		conns = append(conns, v)
+		conns, computing = append(conns, v), computing || o.compute
 	}
 	out["connections"] = conns
+	if !computing {
+		out["computingOff"] = i18n.T("status.computingOff") // no connection is offered it
+	}
 	out["pending"] = a.pair.list()
 	provs := []string{}
 	for _, o := range a.mgr.policy.providers() {
